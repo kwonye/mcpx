@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Operation } from "../../src/shared/ipc-contract";
 import { ActivitySection } from "../../src/renderer/views/clients/ActivitySection";
 import { installApi, renderWithProviders, type TestApi } from "./helpers";
@@ -45,18 +45,48 @@ describe("Recent activity", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(8);
   });
 
-  it("describes Undo and Recover using the visible operation and time", () => {
+  it("identifies each same-named Undo in its confirmation and cancels without rolling back", () => {
     renderWithProviders(<ActivitySection operations={operations(3).reverse()} />);
     const [newer, older] = screen.getAllByRole("button", { name: "Undo", exact: true });
     expect(newer).toHaveAccessibleDescription("Moved one item from Cursor just now");
     expect(older).toHaveAccessibleDescription("Moved one item from Cursor yesterday");
 
+    for (const [button, time] of [[older, "yesterday"], [newer, "just now"]] as const) {
+      fireEvent.click(button);
+      const dialog = screen.getByRole("alertdialog", { name: "Undo this change?" });
+      expect(within(dialog).getByText("Moved one item from Cursor")).toBeVisible();
+      expect(within(dialog).getByText(time)).toBeVisible();
+      expect(dialog).toHaveAccessibleDescription(/The app settings it changed are restored\. Anything you edited since then is kept and reported as a conflict\./);
+      expect(api.management.rollback).not.toHaveBeenCalled();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(dialog).not.toBeInTheDocument();
+      expect(api.management.rollback).not.toHaveBeenCalled();
+    }
+  });
+
+  it("identifies the selected recovery and rolls it back only after confirmation", async () => {
+    renderWithProviders(<ActivitySection operations={operations(3)} />);
     const recover = screen.getByRole("button", { name: "Recover", exact: true });
     expect(recover).toHaveAccessibleDescription("Operation 3 2 days ago");
     fireEvent.click(recover);
     const dialog = screen.getByRole("alertdialog", { name: "Recover this change?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(dialog).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Operation 3")).toBeVisible();
+    expect(within(dialog).getByText("2 days ago")).toBeVisible();
     expect(api.management.rollback).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Recover" }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(api.management.rollback).toHaveBeenCalledExactlyOnceWith("op-2");
+  });
+
+  it("omits the time when the operation has no timestamp", () => {
+    const [operation] = operations(1);
+    renderWithProviders(<ActivitySection operations={[{ ...operation, startedAt: "" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Undo", exact: true }));
+    const dialog = screen.getByRole("alertdialog", { name: "Undo this change?" });
+    expect(within(dialog).getByText(operation.label)).toBeVisible();
+    expect(dialog.querySelector("time")).toBeNull();
+    expect(dialog).toHaveAccessibleDescription(/^Moved one item from Cursor The app settings/);
   });
 });

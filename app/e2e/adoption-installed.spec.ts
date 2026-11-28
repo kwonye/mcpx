@@ -93,9 +93,18 @@ test("installed app adopts native integrations, serves MCP, and undoes the cutov
     expect(config).not.toContain("fixture-private-value");
     managed.addedLater = true;
     fs.writeFileSync(nativePath, JSON.stringify(managed));
-    // Recent activity lives on the Clients page.
-    await window.getByRole("region", { name: "Recent activity" }).getByRole("button", { name: /^(Undo|Recover)$/ }).first().click();
-    await window.getByRole("alertdialog").getByRole("button", { name: /^(Undo|Recover)$/ }).click();
+    const undo = window.getByRole("region", { name: "Recent activity" }).getByRole("button", { name: "Undo", exact: true }).first();
+    await undo.click();
+    const confirmation = window.getByRole("alertdialog", { name: "Undo this change?" });
+    await expect(confirmation.getByText("Adopt native integrations", { exact: true })).toBeVisible();
+    await expect(confirmation.locator("time")).toHaveText("just now");
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirmation).not.toBeVisible();
+    expect(JSON.parse(fs.readFileSync(nativePath, "utf8"))).toEqual(managed);
+    expect(fs.lstatSync(skillPath).isSymbolicLink()).toBe(true);
+
+    await undo.click();
+    await confirmation.getByRole("button", { name: "Undo" }).click();
     await expect(window.getByText("Change undone")).toBeVisible({ timeout: 15000 });
     const restored = JSON.parse(fs.readFileSync(nativePath, "utf8"));
     expect(restored.mcpServers.echo.command).toBe(process.execPath);

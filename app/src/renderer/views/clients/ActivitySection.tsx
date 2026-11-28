@@ -28,6 +28,7 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
   const toast = useToast();
   const [showAll, setShowAll] = useState(false);
   const [undoing, setUndoing] = useState<Operation | null>(null);
+  const undoingTime = relativeTime(undoing?.startedAt);
   const sorted = [...operations].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   const shown = showAll ? sorted : sorted.slice(0, VISIBLE);
 
@@ -85,7 +86,18 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
       <ConfirmDialog
         open={undoing !== null}
         title={undoing?.phase === "recovery-required" ? "Recover this change?" : "Undo this change?"}
-        message="The app settings it changed are restored. Anything you edited since then is kept and reported as a conflict."
+        message={(
+          <>
+            {undoing && (
+              <>
+                <strong>{undoing.label}</strong>
+                {undoingTime && <> · <time dateTime={undoing.startedAt}>{undoingTime}</time></>}
+                <br />{" "}
+              </>
+            )}
+            The app settings it changed are restored. Anything you edited since then is kept and reported as a conflict.
+          </>
+        )}
         confirmLabel={undoing?.phase === "recovery-required" ? "Recover" : "Undo"}
         onConfirm={async () => {
           if (!undoing) return;
