@@ -28,12 +28,14 @@ describe("ProjectsView", () => {
     renderWithProviders(<ProjectsView />);
 
     expect(screen.getByRole("status", { name: "Loading projects" })).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search projects" })).not.toBeInTheDocument();
     expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
     const privateDetails = "Unable to read /Users/test/private/config.json";
     await act(async () => { initial.reject(new Error(privateDetails)); });
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Couldn't load projects");
     expect(alert).not.toHaveTextContent(privateDetails);
+    expect(screen.queryByRole("searchbox", { name: "Search projects" })).not.toBeInTheDocument();
     expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
 
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
@@ -44,6 +46,8 @@ describe("ProjectsView", () => {
 
     await act(async () => { retry.resolve(empty); });
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search projects" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No matching projects")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(api.projects.add).not.toHaveBeenCalled();
     expect(api.projects.remove).not.toHaveBeenCalled();
@@ -118,5 +122,138 @@ describe("ProjectsView", () => {
     api.status.get.mockResolvedValue(statusReport());
     renderWithProviders(<ProjectsView />);
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search projects" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No matching projects")).not.toBeInTheDocument();
+  });
+
+  describe("filtering projects", () => {
+    const manyProjects = () => statusReport({
+      servers: [server("github"), server("postgres"), server("slack", { enabled: false })],
+      projects: {
+        "/Users/ana/src/web": { name: "web", path: "/Users/ana/src/web", disabledServers: ["postgres"] },
+        "/Users/ana/work/acme/portal": { name: "portal", path: "/Users/ana/work/acme/portal" },
+        "/Users/ana/work/acme/billing": { name: "billing", path: "/Users/ana/work/acme/billing" },
+        "/Users/ana/src/alpha": { name: "alpha", path: "/Users/ana/src/alpha" }
+      }
+    });
+
+    beforeEach(() => {
+      api.status.get.mockResolvedValue(manyProjects());
+    });
+
+    it("filters projects by name and path without mutating state", async () => {
+      renderWithProviders(<ProjectsView />);
+      const search = await screen.findByRole("searchbox", { name: "Search projects" });
+      const list = () => screen.getByRole("list", { name: "Projects" });
+      const rowTexts = () => within(list()).getAllByRole("listitem").map((row) => row.textContent);
+
+      expect(rowTexts()).toHaveLength(4);
+      expect(screen.getByText("Showing all projects")).toHaveAttribute("role", "status");
+
+      fireEvent.change(search, { target: { value: "  BILL " } });
+      expect(rowTexts()).toHaveLength(1);
+      expect(rowTexts()[0]).toContain("billing");
+      expect(screen.getByText("1 matching project")).toHaveAttribute("role", "status");
+
+      fireEvent.change(search, { target: { value: "/Users/ana/work" } });
+      expect(rowTexts()).toHaveLength(2);
+      expect(rowTexts()[0]).toContain("billing");
+      expect(rowTexts()[1]).toContain("portal");
+      expect(screen.getByText("2 matching projects")).toHaveAttribute("role", "status");
+
+      fireEvent.change(search, { target: { value: "~/src/" } });
+      expect(rowTexts()).toHaveLength(2);
+      expect(rowTexts()[0]).toContain("alpha");
+      expect(rowTexts()[1]).toContain("web");
+      expect(screen.getByText("2 matching projects")).toHaveAttribute("role", "status");
+
+      fireEvent.change(search, { target: { value: "   " } });
+      const allRows = rowTexts();
+      expect(allRows).toHaveLength(4);
+      expect(allRows[0]).toContain("alpha");
+      expect(allRows[1]).toContain("billing");
+      expect(allRows[2]).toContain("portal");
+      expect(allRows[3]).toContain("web");
+      expect(screen.getByText("Showing all projects")).toHaveAttribute("role", "status");
+      expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
+      expect(api.projects.add).not.toHaveBeenCalled();
+      expect(api.projects.remove).not.toHaveBeenCalled();
+      expect(api.projects.setServerEnabled).not.toHaveBeenCalled();
+      expect(api.plugins.setProjectOverride).not.toHaveBeenCalled();
+      expect(api.plugins.resetProjectOverride).not.toHaveBeenCalled();
+    });
+
+    it("preserves the current project while filtering and lets users switch from filtered results", async () => {
+      renderWithProviders(<ProjectsView />);
+      const list = await screen.findByRole("list", { name: "Projects" });
+      fireEvent.click(within(list).getByRole("button", { name: "web, ~/src/web" }));
+      expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+
+      const search = screen.getByRole("searchbox", { name: "Search projects" });
+      fireEvent.change(search, { target: { value: "acme" } });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+      expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
+
+      fireEvent.click(within(list).getByRole("button", { name: "portal, ~/work/acme/portal" }));
+      expect(await screen.findByRole("heading", { name: "portal" })).toBeInTheDocument();
+      expect(search).toHaveValue("acme");
+      expect(within(list).getByRole("button", { name: "portal, ~/work/acme/portal" })).toHaveAttribute("aria-current", "true");
+    });
+
+    it("shows a distinct no-results state that clears the search and keeps selection", async () => {
+      renderWithProviders(<ProjectsView />);
+      const list = await screen.findByRole("list", { name: "Projects" });
+      fireEvent.click(within(list).getByRole("button", { name: "web, ~/src/web" }));
+      expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search projects" }), { target: { value: "nope" } });
+      expect(screen.getByText("No matching projects")).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Projects" })).not.toBeInTheDocument();
+      expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
+      expect(screen.getByText("0 matching projects")).toHaveAttribute("role", "status");
+      expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      const search = screen.getByRole("searchbox", { name: "Search projects" });
+      expect(search).toHaveValue("");
+      expect(search).toHaveFocus();
+      expect(screen.getByText("Showing all projects")).toHaveAttribute("role", "status");
+      const restoredList = screen.getByRole("list", { name: "Projects" });
+      expect(within(restoredList).getAllByRole("listitem")).toHaveLength(4);
+      expect(within(restoredList).getByRole("button", { name: "web, ~/src/web" })).toHaveAttribute("aria-current", "true");
+    });
+
+    it("keeps active filter and selection across refresh failure and retry", async () => {
+      renderWithProviders(<ProjectsView />);
+      const list = await screen.findByRole("list", { name: "Projects" });
+      fireEvent.click(within(list).getByRole("button", { name: "web, ~/src/web" }));
+      expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+
+      const search = screen.getByRole("searchbox", { name: "Search projects" });
+      fireEvent.change(search, { target: { value: "acme" } });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+
+      api.status.get.mockRejectedValueOnce(new Error("Internal diagnostic"));
+      await act(async () => { await invalidate(STATUS_KEY); });
+
+      const warning = await screen.findByText("Couldn't refresh projects");
+      expect(warning.closest('[role="status"]')).toHaveTextContent("Showing the last loaded projects.");
+      expect(warning.closest('[role="status"]')).not.toHaveTextContent("Internal diagnostic");
+      expect(search).toHaveValue("acme");
+      const filteredRows = within(screen.getByRole("list", { name: "Projects" })).getAllByRole("listitem").map((row) => row.textContent);
+      expect(filteredRows).toHaveLength(2);
+      expect(filteredRows[0]).toContain("billing");
+      expect(filteredRows[1]).toContain("portal");
+      expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(warning).not.toBeInTheDocument());
+      expect(api.status.get).toHaveBeenCalledTimes(3);
+      expect(search).toHaveValue("acme");
+      expect(within(screen.getByRole("list", { name: "Projects" })).getAllByRole("listitem")).toHaveLength(2);
+      expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
+      expect(api.projects.add).not.toHaveBeenCalled();
+      expect(api.projects.remove).not.toHaveBeenCalled();
+    });
   });
 });

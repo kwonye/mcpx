@@ -9,7 +9,11 @@
   align-items: start;
 }
 
-.projects__list {
+.projects__chooser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
   position: sticky;
   top: 0;
 }
@@ -50,7 +54,7 @@
     grid-template-columns: 1fr;
   }
 
-  .projects__list {
+  .projects__chooser {
     position: static;
   }
 }

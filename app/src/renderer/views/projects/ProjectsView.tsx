@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { FolderGit2, Plus, Puzzle, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { FolderGit2, Plus, Puzzle, RotateCcw, Search, Trash2 } from "lucide-react";
 import type { ManagedPlugin, ProjectConfig } from "@mcpx/core";
-import { Badge, Button, ConfirmDialog, EmptyState, InlineAlert, List, ListRow, Section, SkeletonList, Switch, useToast } from "../../components/ui";
+import { Badge, Button, ConfirmDialog, EmptyState, InlineAlert, Input, List, ListRow, Section, SkeletonList, Switch, useToast } from "../../components/ui";
 import { api } from "../../lib/api";
-import { formatTokens, tildify } from "../../lib/format";
+import { formatTokens, plural, tildify } from "../../lib/format";
 import { useMutation } from "../../lib/query";
 import { PageBody, PageHeader } from "../../shell/PageHeader";
 import { useNavigation } from "../../shell/navigation";
@@ -12,16 +12,26 @@ import { refreshAddons, usePlugins } from "../../hooks/useAddons";
 import { AddProjectDialog } from "./AddProjectDialog";
 import "./ProjectsView.css";
 
+function matchesProject(project: ProjectConfig, needle: string): boolean {
+  return project.name.toLowerCase().includes(needle)
+    || project.path.toLowerCase().includes(needle)
+    || tildify(project.path).toLowerCase().includes(needle);
+}
+
 export function ProjectsView() {
   const { status, servers, tokens } = useServers();
   const { projectPath, openProject } = useNavigation();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ProjectConfig | null>(null);
+  const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
 
   const hasStatus = status.data !== undefined;
   const projects = Object.values(status.data?.projects ?? {}).sort((a, b) => a.name.localeCompare(b.name));
   const selected = projects.find((project) => project.path === projectPath) ?? projects[0];
+  const needle = query.trim().toLowerCase();
+  const visible = needle ? projects.filter((project) => matchesProject(project, needle)) : projects;
 
   useEffect(() => {
     if (selected && selected.path !== projectPath) openProject(selected.path);
@@ -68,18 +78,47 @@ export function ProjectsView() {
           />
         ) : (
           <div className="projects">
-            <List label="Projects" className="projects__list">
-              {projects.map((project) => (
-                <ListRow
-                  key={project.path}
-                  selected={project.path === selected?.path}
-                  onOpen={() => openProject(project.path)}
-                  openLabel={`${project.name}, ${tildify(project.path)}`}
-                  title={project.name}
-                  subtitle={<span className="mono-subtle">{tildify(project.path)}</span>}
+            <div className="projects__chooser">
+              <Input
+                ref={searchInput}
+                label="Search projects"
+                hideLabel
+                type="search"
+                placeholder="Search by name or path"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                leading={<Search size={14} />}
+              />
+              <p className="visually-hidden" role="status">
+                {needle ? plural(visible.length, "matching project") : "Showing all projects"}
+              </p>
+              {visible.length === 0 ? (
+                <EmptyState
+                  size="sm"
+                  title="No matching projects"
+                  description="Try a different name or path, or clear the search."
+                  actions={
+                    <Button size="sm" onClick={() => {
+                      setQuery("");
+                      searchInput.current?.focus();
+                    }}>Clear search</Button>
+                  }
                 />
-              ))}
-            </List>
+              ) : (
+                <List label="Projects" className="projects__list">
+                  {visible.map((project) => (
+                    <ListRow
+                      key={project.path}
+                      selected={project.path === selected?.path}
+                      onOpen={() => openProject(project.path)}
+                      openLabel={`${project.name}, ${tildify(project.path)}`}
+                      title={project.name}
+                      subtitle={<span className="mono-subtle">{tildify(project.path)}</span>}
+                    />
+                  ))}
+                </List>
+              )}
+            </div>
             {selected && (
               <ProjectDetail
                 key={selected.path}
