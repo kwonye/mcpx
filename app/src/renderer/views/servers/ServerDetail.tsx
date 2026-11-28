@@ -1,3 +1,4 @@
+import type { StatusReport } from "@mcpx/core";
 import { LogIn, Pencil, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, InlineAlert, Section, StatusLabel, Switch } from "../../components/ui";
 import { isOAuthServer, syncedClients, transportLabel } from "../../lib/domain";
@@ -9,12 +10,13 @@ import { useServerToggle } from "./useServerActions";
 
 interface ServerDetailProps {
   server: ServerView | undefined;
+  projects: StatusReport["projects"];
   loading: boolean;
   onEdit: (server: ServerView) => void;
   onRemove: (server: ServerView) => void;
 }
 
-export function ServerDetail({ server, loading, onEdit, onRemove }: ServerDetailProps) {
+export function ServerDetail({ server, projects, loading, onEdit, onRemove }: ServerDetailProps) {
   const { openServer, request } = useNavigation();
   const toggle = useServerToggle(server?.name ?? "");
 
@@ -32,7 +34,7 @@ export function ServerDetail({ server, loading, onEdit, onRemove }: ServerDetail
   const isHttp = server.transport === "http";
   const spec = server.spec;
   const bindings = server.authBindings;
-  const apps = syncedClients(server);
+  const apps = syncedClients(server, Object.values(projects ?? {}));
   const oauth = isOAuthServer(server);
   const tokenSecret = bindings.find((binding) => binding.kind === "header" && binding.value.startsWith("secret://") && binding.key.toLowerCase() === "authorization");
   const signInSummary = oauth ? "Signed in with your browser." : tokenSecret ? `Uses a saved token (${tokenSecret.key} header).` : "No sign-in saved.";
@@ -125,7 +127,7 @@ export function ServerDetail({ server, loading, onEdit, onRemove }: ServerDetail
           <Section title="Used by" description="Apps that mcpx has connected to this server.">
             <div className="section-text">
               {apps.length > 0 ? (
-                <div className="chip-list">{apps.map((app) => <Badge key={app}>{app}</Badge>)}</div>
+                <div className="chip-list">{apps.map((app) => <Badge key={app.id}>{app.label}</Badge>)}</div>
               ) : (
                 <span className="text-muted">{server.enabled ? "No apps yet. Sync from Clients to connect your apps." : "Turn the server on to make it available to your apps."}</span>
               )}

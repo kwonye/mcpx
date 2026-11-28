@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildEntries, buildSpec, rowsFromBindings, rowsFromRecord, validateServerName } from "../../src/renderer/lib/serverSpec";
-import { deriveClientState, deriveServerState } from "../../src/renderer/lib/domain";
+import { deriveClientState, deriveServerState, installationName, syncedClients } from "../../src/renderer/lib/domain";
 import { formatTokens, relativeTime, tildify } from "../../src/renderer/lib/format";
 import { parseNavigation } from "../../src/renderer/shell/navigation";
 import { isClientAddCommand, looksLikeUrl, suggestNameFromCommand, suggestNameFromUrl } from "../../src/shared/server-input";
@@ -78,6 +78,43 @@ describe("state vocabulary", () => {
     expect(deriveClientState({ status: "SKIPPED" }).label).toBe("Not installed");
     expect(deriveClientState({ status: "NEEDS_RESTART" }).label).toBe("Needs Restart");
     expect(deriveClientState(undefined).label).toBe("Not set up");
+  });
+});
+
+describe("installation labels", () => {
+  const projects = [{ name: "Alpha Site", path: "/Users/test/src/alpha-web" }];
+
+  it("keeps global client names unchanged", () => {
+    expect(installationName("claude")).toBe("Claude Code");
+    expect(installationName("cursor", projects)).toBe("Cursor");
+  });
+
+  it("prefers the saved project alias, ignoring trailing separators", () => {
+    expect(installationName("claude@/Users/test/src/alpha-web", projects)).toBe("Claude Code · Alpha Site");
+    expect(installationName("claude@/Users/test/src/alpha-web", [{ name: "Alpha Site", path: "/Users/test/src/alpha-web/" }])).toBe("Claude Code · Alpha Site");
+  });
+
+  it("falls back to the final folder on POSIX and Windows paths", () => {
+    expect(installationName("cursor@/Users/test/src/beta-api")).toBe("Cursor · beta-api");
+    expect(installationName("codex@C:\\Users\\test\\src\\gamma-app", [{ name: " ", path: "C:\\Users\\test\\src\\gamma-app" }])).toBe("Codex · gamma-app");
+    expect(installationName("claude@/")).toBe("Claude Code · /");
+  });
+
+  it("keeps the same eligibility and returns stable ids for duplicate labels", () => {
+    const apps = syncedClients({
+      clients: [
+        { clientId: "claude", managed: true, status: "SYNCED" },
+        { clientId: "claude@/Users/test/one/web", managed: true, status: "SYNCED" },
+        { clientId: "claude@/Users/test/two/web", managed: true, status: "SYNCED" },
+        { clientId: "cursor@/Users/test/one/web", managed: false, status: "SYNCED" },
+        { clientId: "codex@/Users/test/one/web", managed: true, status: "ERROR" }
+      ]
+    });
+    expect(apps).toEqual([
+      { id: "claude", label: "Claude Code" },
+      { id: "claude@/Users/test/one/web", label: "Claude Code · web" },
+      { id: "claude@/Users/test/two/web", label: "Claude Code · web" }
+    ]);
   });
 });
 

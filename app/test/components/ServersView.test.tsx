@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
+import { invalidate } from "../../src/renderer/lib/query";
 import { ServersView } from "../../src/renderer/views/servers/ServersView";
 import { SignInHost } from "../../src/renderer/views/servers/SignInHost";
 import { installApi, renderWithProviders, server, statusReport, type TestApi } from "./helpers";
@@ -135,6 +137,42 @@ describe("ServersView", () => {
     expect(await screen.findByText("config is corrupt")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("list", { name: "Servers" })).toBeInTheDocument();
+  });
+
+  it("labels project-scoped apps and keeps stable chips across alias changes and duplicate-label reordering", async () => {
+    const path = "/Users/test/src/alpha-web";
+    const clients = [
+      { clientId: "claude", managed: true, status: "SYNCED" },
+      { clientId: `claude@${path}`, managed: true, status: "SYNCED" },
+      { clientId: "cursor@/Users/test/one/shared", managed: true, status: "SYNCED" },
+      { clientId: "cursor@/Users/test/two/shared", managed: true, status: "SYNCED" },
+      { clientId: `codex@${path}`, managed: false, status: "SYNCED" },
+      { clientId: `vscode@${path}`, managed: true, status: "ERROR" }
+    ];
+    const report = (name: string, mappings = clients) => statusReport({
+      servers: [server("github", { clients: mappings })],
+      projects: { [path]: { name, path } }
+    });
+    api.status.get.mockResolvedValue(report("Alpha Site"));
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const usedBy = within(screen.getByRole("region", { name: "Used by" }));
+    expect(usedBy.getByText("Claude Code")).toBeInTheDocument();
+    const originalAliasChip = usedBy.getByText("Claude Code · Alpha Site");
+    const [firstFolderChip, secondFolderChip] = usedBy.getAllByText("Cursor · shared");
+    expect(firstFolderChip).toBeInTheDocument();
+    expect(secondFolderChip).toBeInTheDocument();
+    expect(usedBy.queryByText(/Users|Codex|VS Code/)).not.toBeInTheDocument();
+
+    api.status.get.mockResolvedValue(report("Renamed Site", [...clients].reverse()));
+    await act(async () => { await invalidate(STATUS_KEY); });
+
+    expect(usedBy.getByText("Claude Code · Renamed Site")).toBe(originalAliasChip);
+    const [firstAfter, secondAfter] = usedBy.getAllByText("Cursor · shared");
+    expect(firstAfter).toBe(secondFolderChip);
+    expect(secondAfter).toBe(firstFolderChip);
+    expect(api.status.get).toHaveBeenCalledTimes(2);
+    expect(api.status.syncAll).not.toHaveBeenCalled();
   });
 
   it("opens the detail page and removes a server after confirmation", async () => {

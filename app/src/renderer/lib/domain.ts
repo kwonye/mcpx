@@ -3,10 +3,11 @@
  * popover, project overrides) derives labels from here so "Connected",
  * "Needs sign-in", "Error" and "Off" always mean the same thing.
  */
-import type { StatusServerEntry } from "@mcpx/core";
+import type { ProjectConfig, StatusServerEntry } from "@mcpx/core";
 import type { Tone } from "../components/ui/Badge";
 import type { TokenCount } from "../../shared/ipc-contract";
 import { describeTokenError } from "../../shared/token-error";
+import { baseName } from "./format";
 
 export type ServerStateKind = "connected" | "needs-sign-in" | "error" | "off" | "checking" | "waiting" | "gateway-stopped";
 
@@ -127,7 +128,30 @@ export function isOAuthServer(server: Pick<StatusServerEntry, "authBindings">): 
   return server.authBindings.some((binding) => binding.value.startsWith("oauth://"));
 }
 
+export interface SyncedClient {
+  /** Stable installation id (`<harness>` or `<harness>@<projectPath>`); safe as a React key. */
+  id: string;
+  label: string;
+}
+
+function trimTrailingSeparators(value: string): string {
+  return value.replace(/(?<=[^/\\])[/\\]+$/, "");
+}
+
+/** Display name for an installation id; project installs read "Claude Code · web". */
+export function installationName(clientId: string, projects: Pick<ProjectConfig, "name" | "path">[] = []): string {
+  const at = clientId.indexOf("@");
+  if (at <= 0) return clientName(clientId);
+  const projectPath = clientId.slice(at + 1);
+  if (!projectPath) return clientName(clientId.slice(0, at));
+  const key = trimTrailingSeparators(projectPath);
+  const alias = projects.find((project) => trimTrailingSeparators(project.path) === key)?.name?.trim();
+  return `${clientName(clientId.slice(0, at))} · ${alias || baseName(projectPath) || projectPath}`;
+}
+
 /** Clients this server is currently written into. */
-export function syncedClients(server: Pick<StatusServerEntry, "clients">): string[] {
-  return server.clients.filter((client) => client.managed && client.status === "SYNCED").map((client) => clientName(client.clientId));
+export function syncedClients(server: Pick<StatusServerEntry, "clients">, projects: Pick<ProjectConfig, "name" | "path">[] = []): SyncedClient[] {
+  return server.clients
+    .filter((client) => client.managed && client.status === "SYNCED")
+    .map((client) => ({ id: client.clientId, label: installationName(client.clientId, projects) }));
 }

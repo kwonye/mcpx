@@ -64,6 +64,7 @@ export function ServersView() {
       <>
         <ServerDetail
           server={servers.find((server) => server.name === serverName)}
+          projects={status.data?.projects}
           loading={status.loading}
           onEdit={(server) => setEditing(server.name)}
           onRemove={setRemoving}
