@@ -164,6 +164,7 @@ interface ProjectDetailProps {
 
 function ProjectDetail({ project, servers, totalTokens, onRemove }: ProjectDetailProps) {
   const plugins = usePlugins();
+  const { openServer } = useNavigation();
   const disabled = new Set(project.disabledServers ?? []);
   const overrides = Object.values(plugins.data ?? []).filter((plugin) => plugin.projectOverrides?.[project.path]).length + disabled.size;
 
@@ -200,15 +201,21 @@ function ProjectDetail({ project, servers, totalTokens, onRemove }: ProjectDetai
                   key={server.name}
                   tone={on ? "default" : "muted"}
                   title={server.name}
-                  subtitle={!server.enabled ? "Off everywhere. Turning it on here turns it on for all folders." : disabled.has(server.name) ? "Off in this project" : "On, same as everywhere"}
-                  trailing={
+                  subtitle={!server.enabled
+                    ? (disabled.has(server.name) ? "Off everywhere. Also set to off in this project." : "Off everywhere. Turn it on in Servers.")
+                    : disabled.has(server.name) ? "Off in this project" : "On, same as everywhere"}
+                  trailing={server.enabled ? (
                     <Switch
                       checked={on}
                       label={`${server.name} in ${project.name}`}
                       busy={toggleServer.pending}
                       onCheckedChange={(next) => void toggleServer.run(server.name, next)}
                     />
-                  }
+                  ) : (
+                    <Button size="sm" aria-label={`Manage in Servers: ${server.name}`} onClick={() => openServer(server.name)}>
+                      Manage in Servers
+                    </Button>
+                  )}
                 />
               );
             })}

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
 import { invalidate } from "../../src/renderer/lib/query";
+import { useNavigation } from "../../src/renderer/shell/navigation";
 import { ProjectsView } from "../../src/renderer/views/projects/ProjectsView";
 import { installApi, renderWithProviders, server, statusReport, type TestApi } from "./helpers";
 
@@ -102,6 +103,43 @@ describe("ProjectsView", () => {
     expect(within(servers).getByText(/Off everywhere/)).toBeInTheDocument();
     fireEvent.click(within(servers).getByRole("switch", { name: "postgres in web" }));
     await waitFor(() => expect(api.projects.setServerEnabled).toHaveBeenCalledWith("/Users/ana/src/web", "postgres", true));
+  });
+
+  it("shows a globally off server as status with a Servers hand-off instead of a project switch", async () => {
+    api.status.get.mockResolvedValue(statusReport({
+      servers: [server("github"), server("legacy-off", { enabled: false }), server("global-only", { enabled: false })],
+      projects: { "/Users/ana/src/web": { name: "web", path: "/Users/ana/src/web", disabledServers: ["legacy-off"] } }
+    }));
+    function NavProbe() {
+      const { route, serverName } = useNavigation();
+      return <output aria-label="nav">{`${route}:${serverName ?? ""}`}</output>;
+    }
+    renderWithProviders(<><ProjectsView /><NavProbe /></>);
+    const servers = await screen.findByRole("list", { name: "Servers in web" });
+
+    const retained = within(servers).getByText("legacy-off").closest("li")!;
+    const inherited = within(servers).getByText("global-only").closest("li")!;
+    expect(within(retained).queryByRole("switch")).not.toBeInTheDocument();
+    expect(within(inherited).queryByRole("switch")).not.toBeInTheDocument();
+    expect(within(servers).queryByText(/turns it on for all folders/)).not.toBeInTheDocument();
+    expect(within(retained).getByText("Off everywhere. Also set to off in this project.")).toBeInTheDocument();
+    expect(within(inherited).getByText("Off everywhere. Turn it on in Servers.")).toBeInTheDocument();
+    expect(within(inherited).getByRole("button", { name: "Manage in Servers: global-only" })).toBeInTheDocument();
+    expect(within(servers).getByRole("switch", { name: "github in web" })).toBeChecked();
+
+    const manage = within(retained).getByRole("button", { name: "Manage in Servers: legacy-off" });
+    manage.focus();
+    expect(manage).toHaveFocus();
+    fireEvent.click(manage);
+
+    expect(screen.getByLabelText("nav")).toHaveTextContent("servers:legacy-off");
+    expect(api.projects.setServerEnabled).not.toHaveBeenCalled();
+    expect(api.servers.setEnabled).not.toHaveBeenCalled();
+    expect(api.servers.update).not.toHaveBeenCalled();
+    expect(api.settings.update).not.toHaveBeenCalled();
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    expect(api.plugins.setProjectOverride).not.toHaveBeenCalled();
+    expect(api.plugins.resetProjectOverride).not.toHaveBeenCalled();
   });
 
   it("resets a plugin override to the default", async () => {
