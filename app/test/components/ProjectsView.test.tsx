@@ -179,6 +179,47 @@ describe("ProjectsView", () => {
       api.status.get.mockResolvedValue(manyProjects());
     });
 
+    it.each([false, true])("honors the latest selection after Add (switch while refreshing: %s)", async (switchProject) => {
+      renderWithProviders(<ProjectsView />);
+      const list = await screen.findByRole("list", { name: "Projects" });
+      fireEvent.click(within(list).getByRole("button", { name: /^web,/ }));
+      const search = screen.getByRole("searchbox");
+      fireEvent.change(search, { target: { value: "alpha" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Choose…" }));
+      await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("api"));
+
+      const refresh = Promise.withResolvers<ReturnType<typeof statusReport>>();
+      api.status.get.mockReturnValueOnce(refresh.promise);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add project" }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(search).toHaveValue("");
+      if (switchProject) fireEvent.click(within(list).getByRole("button", { name: /^portal,/ }));
+
+      const updated = manyProjects();
+      updated.projects = { ...updated.projects, "/Users/ana/src/api": { path: "/Users/ana/src/api", name: "api" } };
+      await act(async () => refresh.resolve(updated));
+      expect(within(list).getByRole("button", { name: /^api,/ })).toBeVisible();
+      expect(screen.getByRole("heading", { name: switchProject ? "portal" : "api" })).toBeVisible();
+    });
+
+    it("keeps the filter after a failed Add and cancellation", async () => {
+      api.projects.add.mockRejectedValueOnce(new Error("Fixture failure"));
+      renderWithProviders(<ProjectsView />);
+      const search = await screen.findByRole("searchbox");
+      fireEvent.change(search, { target: { value: "alpha" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Choose…" }));
+      await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("api"));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add project" }));
+      expect(await within(dialog).findByText("Fixture failure")).toBeVisible();
+      expect(search).toHaveValue("alpha");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(search).toHaveValue("alpha");
+    });
+
     it("filters projects by name and path without mutating state", async () => {
       renderWithProviders(<ProjectsView />);
       const search = await screen.findByRole("searchbox", { name: "Search projects" });

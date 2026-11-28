@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { FolderGit2, Plus, Puzzle, RotateCcw, Search, Trash2 } from "lucide-react";
 import type { ManagedPlugin, ProjectConfig } from "@mcpx/core";
 import { Badge, Button, ConfirmDialog, EmptyState, InlineAlert, Input, List, ListRow, Section, SkeletonList, Switch, useToast } from "../../components/ui";
@@ -32,10 +32,6 @@ export function ProjectsView() {
   const selected = projects.find((project) => project.path === projectPath) ?? projects[0];
   const needle = query.trim().toLowerCase();
   const visible = needle ? projects.filter((project) => matchesProject(project, needle)) : projects;
-
-  useEffect(() => {
-    if (selected && selected.path !== projectPath) openProject(selected.path);
-  }, [selected?.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function remove(project: ProjectConfig) {
     await api().projects.remove(project.path);
@@ -137,6 +133,7 @@ export function ProjectsView() {
         existingPaths={projects.map((project) => project.path)}
         onAdded={(path, name) => {
           setAdding(false);
+          setQuery("");
           openProject(path);
           toast.success(`Added ${name}`);
           void refreshStatus();
