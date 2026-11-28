@@ -230,19 +230,42 @@ function AdvancedSection() {
     }
   });
 
+  const failed = status.error != null;
+  const unavailable = !daemon && (failed || !status.loading);
+  const label = daemon
+    ? `${failed ? "Last known: " : ""}${daemon.running ? "Running" : "Stopped"}`
+    : unavailable ? "Unavailable" : "Loading";
+  const tone = failed || unavailable ? "warning" : daemon?.running ? "success" : "neutral";
+  // Recheck the state without starting, stopping, or restarting the gateway.
+  const retry = (
+    <Button size="sm" icon={RotateCw} loading={status.fetching} onClick={() => void status.refetch()}>
+      {status.fetching ? "Trying again…" : "Try again"}
+    </Button>
+  );
+
   return (
     <Section title="Advanced" description="Details for troubleshooting the local gateway.">
       <SettingRow
         label="Gateway"
-        description={daemon?.running ? `Listening on port ${daemon.port ?? "unknown"}${daemon.pid ? ` · process ${daemon.pid}` : ""}` : "Not running"}
+        description={
+          !daemon
+            ? unavailable ? "Couldn't check the gateway status." : "Checking gateway status…"
+            : daemon.running ? `Listening on port ${daemon.port ?? "unknown"}${daemon.pid ? ` · process ${daemon.pid}` : ""}` : "Not running"
+        }
         control={
           <>
-            <StatusLabel tone={daemon?.running ? "success" : "neutral"}>{daemon?.running ? "Running" : "Stopped"}</StatusLabel>
-            <Button size="sm" icon={RotateCw} loading={restart.pending} onClick={() => void restart.run()}>Restart</Button>
+            <span role="status"><StatusLabel tone={tone} pulse={!daemon && !unavailable}>{label}</StatusLabel></span>
+            {unavailable && retry}
+            {daemon && <Button size="sm" icon={RotateCw} loading={restart.pending} onClick={() => void restart.run()}>Restart</Button>}
           </>
         }
       >
-        {daemon?.portMismatch && <InlineAlert tone="warning">The gateway is running on a different port than your settings. Restart it to apply.</InlineAlert>}
+        {failed && daemon && (
+          <InlineAlert tone="warning" action={retry}>
+            Couldn't refresh the gateway status. Showing the last known details.
+          </InlineAlert>
+        )}
+        {!failed && daemon?.portMismatch && <InlineAlert tone="warning">The gateway is running on a different port than your settings. Restart it to apply.</InlineAlert>}
         {restart.error && <InlineAlert tone="danger" onDismiss={restart.reset}>{restart.error}</InlineAlert>}
       </SettingRow>
       {status.data?.gatewayUrl && (

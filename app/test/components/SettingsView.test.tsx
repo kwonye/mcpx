@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { SettingsView } from "../../src/renderer/views/settings/SettingsView";
-import { installApi, renderWithProviders, telemetryStatus, type TestApi } from "./helpers";
+import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
+import { invalidate } from "../../src/renderer/lib/query";
+import { installApi, renderWithProviders, statusReport, telemetryStatus, type TestApi } from "./helpers";
 
 let api: TestApi;
 
@@ -65,5 +67,74 @@ describe("SettingsView", () => {
     expect(await screen.findByText(/Listening on port 37373 · process 4242/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Restart" }));
     await waitFor(() => expect(api.gateway.restart).toHaveBeenCalled());
+  });
+
+  it("shows Loading instead of Stopped/Restart before the gateway status is known", async () => {
+    const initial = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.status.get.mockReturnValueOnce(initial.promise);
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByText("Checking gateway status…")).toBeInTheDocument();
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
+    expect(screen.queryByText("Running")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
+    await act(async () => { initial.resolve(statusReport()); });
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+  });
+
+  it("retries an unavailable gateway status with a read-only refetch and recovers", async () => {
+    const privateDetails = "Could not read /Users/example/private/gateway.json";
+    const retry = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.status.get.mockRejectedValueOnce(new Error(privateDetails)).mockReturnValueOnce(retry.promise);
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't check the gateway status.")).toBeInTheDocument();
+    expect(screen.queryByText(privateDetails)).not.toBeInTheDocument();
+    expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("button", { name: "Trying again…" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
+    await act(async () => { retry.resolve(statusReport({ daemon: { running: false } })); });
+    expect(await screen.findByText("Stopped")).toBeInTheDocument();
+    expect(screen.getByText("Not running")).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restart" })).toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(2);
+    expect(api.gateway.restart).not.toHaveBeenCalled();
+    expect(api.gateway.start).not.toHaveBeenCalled();
+    expect(api.gateway.stop).not.toHaveBeenCalled();
+  });
+
+  it("shows an explicit confirmed Running state", async () => {
+    api.status.get.mockResolvedValue(statusReport({ daemon: { running: true, pid: 99, port: 4000, pidFile: "", logFile: "/tmp/daemon.log" } }));
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+    expect(screen.getByText(/Listening on port 4000 · process 99/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+  });
+
+  it("keeps last known gateway details visible when a refresh fails", async () => {
+    renderWithProviders(<SettingsView />);
+    expect(await screen.findByText(/Listening on port 37373 · process 4242/)).toBeInTheDocument();
+
+    api.status.get.mockRejectedValueOnce(new Error("refresh timed out"));
+    await act(async () => {
+      await invalidate(STATUS_KEY);
+    });
+    expect(await screen.findByText(/Showing the last known details/)).toBeInTheDocument();
+    expect(screen.queryByText(/refresh timed out/)).not.toBeInTheDocument();
+    expect(screen.getByText("Last known: Running")).toBeInTheDocument();
+    expect(screen.getByText(/Listening on port 37373 · process 4242/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/Showing the last known details/)).not.toBeInTheDocument());
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(3);
+    expect(api.gateway.restart).not.toHaveBeenCalled();
+    expect(api.gateway.start).not.toHaveBeenCalled();
+    expect(api.gateway.stop).not.toHaveBeenCalled();
   });
 });
