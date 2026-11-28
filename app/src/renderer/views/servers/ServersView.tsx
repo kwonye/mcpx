@@ -59,13 +59,20 @@ export function ServersView() {
     </>
   );
 
+  const loadError = status.error != null ? (
+    <InlineAlert tone="danger" title="Couldn't load your servers" action={<Button size="sm" icon={RotateCw} onClick={() => void status.refetch()}>Try again</Button>}>
+      {errorMessage(status.error)}
+    </InlineAlert>
+  ) : null;
+
   if (serverName) {
     return (
       <>
         <ServerDetail
           server={servers.find((server) => server.name === serverName)}
           projects={status.data?.projects}
-          loading={status.loading}
+          loading={status.loading || status.fetching}
+          loadError={loadError}
           onEdit={(server) => setEditing(server.name)}
           onRemove={setRemoving}
         />
@@ -86,11 +93,7 @@ export function ServersView() {
         actions={servers.length > 0 ? <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add server</Button> : undefined}
       />
       <PageBody>
-        {status.error && !status.data ? (
-          <InlineAlert tone="danger" title="Couldn't load your servers" action={<Button size="sm" icon={RotateCw} onClick={() => void status.refetch()}>Try again</Button>}>
-            {errorMessage(status.error)}
-          </InlineAlert>
-        ) : status.loading ? (
+        {!status.data && loadError ? loadError : status.loading ? (
           <SkeletonList rows={4} label="Loading servers" />
         ) : servers.length === 0 ? (
           <EmptyState

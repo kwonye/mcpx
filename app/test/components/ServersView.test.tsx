@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
 import { invalidate } from "../../src/renderer/lib/query";
+import { useNavigation } from "../../src/renderer/shell/navigation";
 import { ServersView } from "../../src/renderer/views/servers/ServersView";
 import { SignInHost } from "../../src/renderer/views/servers/SignInHost";
 import { installApi, renderWithProviders, server, statusReport, type TestApi } from "./helpers";
@@ -137,6 +138,46 @@ describe("ServersView", () => {
     expect(await screen.findByText("config is corrupt")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("list", { name: "Servers" })).toBeInTheDocument();
+  });
+
+  it("keeps the detail route and offers a retry when its status cannot load", async () => {
+    function OpenDetail() {
+      const { openServer } = useNavigation();
+      return <button onClick={() => openServer("github")}>Select github</button>;
+    }
+
+    api.status.get.mockRejectedValueOnce(new Error("Status unavailable"));
+    renderWithProviders(<><OpenDetail /><ServersView /></>);
+    fireEvent.click(screen.getByRole("button", { name: "Select github" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load your servers");
+    expect(alert).toHaveTextContent("Status unavailable");
+    expect(screen.getByRole("button", { name: "Back to servers" })).toBeInTheDocument();
+    expect(screen.queryByText("This server no longer exists")).not.toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps cached details through a refresh failure and reports missing after successful absence", async () => {
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+
+    let rejectRefresh!: (error: Error) => void;
+    api.status.get.mockReturnValueOnce(new Promise((_, reject) => { rejectRefresh = reject; }));
+    act(() => { void invalidate(STATUS_KEY); });
+    expect(screen.getByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
+    await act(async () => { rejectRefresh(new Error("Status unavailable")); });
+    expect(screen.getByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByText("Status unavailable")).not.toBeInTheDocument();
+
+    api.status.get.mockResolvedValueOnce(statusReport());
+    await act(async () => { await invalidate(STATUS_KEY); });
+    expect(screen.getByText("This server no longer exists")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Back to servers" })[0]);
+    expect(screen.getByRole("heading", { name: "Servers", level: 1 })).toBeInTheDocument();
   });
 
   it("labels project-scoped apps and keeps stable chips across alias changes and duplicate-label reordering", async () => {

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { StatusReport } from "@mcpx/core";
 import { LogIn, Pencil, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, InlineAlert, Section, StatusLabel, Switch } from "../../components/ui";
@@ -12,11 +13,12 @@ interface ServerDetailProps {
   server: ServerView | undefined;
   projects: StatusReport["projects"];
   loading: boolean;
+  loadError: ReactNode;
   onEdit: (server: ServerView) => void;
   onRemove: (server: ServerView) => void;
 }
 
-export function ServerDetail({ server, projects, loading, onEdit, onRemove }: ServerDetailProps) {
+export function ServerDetail({ server, projects, loading, loadError, onEdit, onRemove }: ServerDetailProps) {
   const { openServer, request } = useNavigation();
   const toggle = useServerToggle(server?.name ?? "");
 
@@ -25,7 +27,7 @@ export function ServerDetail({ server, projects, loading, onEdit, onRemove }: Se
       <>
         <PageHeader title="Server" onBack={() => openServer(null)} backLabel="Back to servers" />
         <PageBody>
-          {!loading && <EmptyState title="This server no longer exists" description="It may have been removed from another window or the command line." actions={<Button onClick={() => openServer(null)}>Back to servers</Button>} />}
+          {loadError ?? (!loading && <EmptyState title="This server no longer exists" description="It may have been removed from another window or the command line." actions={<Button onClick={() => openServer(null)}>Back to servers</Button>} />)}
         </PageBody>
       </>
     );

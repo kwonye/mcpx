@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { expect } from "@playwright/test";
 import * as fx from "./screenshot-fixtures.mjs";
 
 const appRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -45,6 +46,7 @@ function installStub({ platform, data }) {
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const ok = (value) => async () => value;
   const listeners = new Set();
+  let statusRequests = 0;
   window.mcpx = {
     platform,
     app: {
@@ -59,7 +61,15 @@ function installStub({ platform, data }) {
       checkForUpdates: ok({ status: "up-to-date", message: "You're on the latest version." })
     },
     status: {
-      get: async () => { if (data.slowStatus) await wait(60_000); return data.status; },
+      get: async () => {
+        if (data.slowStatus) await wait(60_000);
+        if (data.detailStatus) {
+          statusRequests += 1;
+          if (statusRequests === 2) return data.statusWithoutPostgres;
+          if (statusRequests === 3 && data.detailStatus === "error") throw new Error("Status unavailable");
+        }
+        return data.status;
+      },
       tokenCounts: async () => { if (data.slowTokens) await wait(60_000); return data.tokens; },
       syncAll: ok({ results: [], hasErrors: false })
     },
@@ -94,9 +104,13 @@ function installStub({ platform, data }) {
 
 function dataFor(scenario = {}) {
   const empty = Boolean(scenario.empty);
+  const status = fx.statusReport({ empty, running: scenario.running ?? true });
+  const serversWithoutPostgres = status.servers.filter((server) => server.name !== "postgres");
   return {
     route: scenario.route ?? null,
-    status: fx.statusReport({ empty, running: scenario.running ?? true }),
+    status,
+    detailStatus: scenario.detailStatus,
+    statusWithoutPostgres: { ...status, servers: serversWithoutPostgres, upstreamCount: serversWithoutPostgres.length },
     tokens: empty ? { gatewayRunning: true, counts: {}, totalGlobalTokens: 0, totalProjectTokens: {} } : fx.tokenCounts,
     snapshot: fx.managementSnapshot({ empty }),
     plan: fx.adoptionPlan,
@@ -113,12 +127,46 @@ function dataFor(scenario = {}) {
 
 const nav = (label) => async (page) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: label }).click();
 const tab = (route, label) => async (page) => { await nav(route)(page); await page.getByRole("tab", { name: new RegExp(`^${label}`) }).click(); };
+const openPostgres = (page) => page.getByRole("button", { name: /^postgres,/ }).click();
+const missingServer = (page) => page.getByText("This server no longer exists");
+const loadError = (page) => page.getByRole("alert").filter({ hasText: "Couldn't load your servers" });
+
+async function refreshServerStatus(page) {
+  // Advance past the renderer's focus refresh throttle without a real wait.
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setFixedTime(now + 31_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
+async function showMissingServer(page) {
+  await openPostgres(page);
+  await refreshServerStatus(page);
+  await expect(missingServer(page)).toBeVisible();
+  await expect(loadError(page)).toHaveCount(0);
+}
 
 const SCREENS = [
   { name: "servers", run: nav("Servers") },
   { name: "servers-loading", scenario: { slowStatus: true }, run: async () => {} },
   { name: "servers-empty", scenario: { empty: true, firstRun: true }, run: async () => {} },
-  { name: "server-detail", run: async (page) => page.getByRole("button", { name: /^postgres,/ }).click() },
+  { name: "server-detail", run: openPostgres },
+  { name: "server-detail-missing", scenario: { detailStatus: "missing" }, run: showMissingServer },
+  {
+    name: "server-detail-load-error",
+    scenario: { detailStatus: "error" },
+    run: async (page) => {
+      await showMissingServer(page);
+      await refreshServerStatus(page);
+      await expect(loadError(page)).toContainText("Status unavailable");
+      await expect(missingServer(page)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Back to servers" })).toBeVisible();
+    },
+    after: async (page) => {
+      await loadError(page).getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByRole("heading", { name: "postgres", level: 1 })).toBeVisible();
+      await expect(loadError(page)).toHaveCount(0);
+    }
+  },
   { name: "add-server", run: async (page) => page.getByRole("button", { name: "Add server" }).first().click() },
   { name: "add-server-details", run: async (page) => { await page.getByRole("button", { name: "Add server" }).first().click(); await page.getByRole("textbox", { name: "URL or command" }).fill("claude mcp add --transport http notion https://mcp.notion.com/mcp"); await page.getByRole("button", { name: "Continue" }).click(); } },
   { name: "sign-in", run: async (page) => page.getByRole("button", { name: "Sign in", exact: true }).first().click() },
@@ -147,7 +195,7 @@ const browser = await chromium.launch();
 await mkdir(outDir, { recursive: true });
 let count = 0;
 
-async function shoot({ name, platform, theme, scenario, run, popover }) {
+async function shoot({ name, platform, theme, scenario, run, after, popover }) {
   const context = await browser.newContext({
     viewport: popover ? { width: 380, height: 520 } : { width: 1100, height: 720 },
     deviceScaleFactor: 2,
@@ -163,6 +211,7 @@ async function shoot({ name, platform, theme, scenario, run, popover }) {
   await page.waitForTimeout(350);
   const file = join(outDir, `${name}--${PLATFORMS[platform]}-${theme}.png`);
   await page.screenshot({ path: file });
+  if (after) await after(page);
   await context.close();
   count += 1;
 }
