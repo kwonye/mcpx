@@ -10,6 +10,10 @@ if [ "$REMOTE" != "origin" ] && [ "$REMOTE" != "upstream" ]; then
   exit 0
 fi
 
+# Let nested Git commands discover their own fixture repositories.
+local_git_vars=$(git rev-parse --local-env-vars) || exit 1
+unset $local_git_vars
+
 # Detect which branch is being pushed
 ZERO_COMMIT="0000000000000000000000000000000000000000"
 while read LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
