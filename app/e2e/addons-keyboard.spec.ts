@@ -6,9 +6,10 @@ import { goTo, withDashboard } from "./helpers";
 test("navigates Add-ons by keyboard without discarding a skill draft on focus", async () => {
   test.setTimeout(60_000);
   await withDashboard(async ({ window, sandbox }) => {
+    const originalMarkdown = "---\nname: fixture\ndescription: A test skill.\n---\nOriginal.\n";
     const skillDir = join(sandbox.env.MCPX_CONFIG_HOME!, "mcpx", "skills", "fixture");
     mkdirSync(skillDir, { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: fixture\ndescription: A test skill.\n---\nOriginal.\n");
+    writeFileSync(join(skillDir, "SKILL.md"), originalMarkdown);
 
     await goTo(window, "Add-ons");
     const installed = window.getByRole("tab", { name: "Installed" });
@@ -28,7 +29,9 @@ test("navigates Add-ons by keyboard without discarding a skill draft on focus", 
     await expect(skills).toBeFocused();
     await window.keyboard.press("Space");
     const editor = window.getByRole("textbox", { name: "Contents of fixture" });
+    await expect(editor).toHaveValue(originalMarkdown);
     await editor.fill("Draft content.");
+    await expect(editor).toHaveValue("Draft content.");
     await skills.focus();
     await window.keyboard.press("ArrowLeft");
     await expect(discover).toBeFocused();
