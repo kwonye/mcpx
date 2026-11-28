@@ -19,6 +19,7 @@ export function ProjectsView() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ProjectConfig | null>(null);
 
+  const hasStatus = status.data !== undefined;
   const projects = Object.values(status.data?.projects ?? {}).sort((a, b) => a.name.localeCompare(b.name));
   const selected = projects.find((project) => project.path === projectPath) ?? projects[0];
 
@@ -42,9 +43,23 @@ export function ProjectsView() {
         actions={<Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
       />
       <PageBody width="wide">
+        {!status.loading && (!hasStatus || status.error != null) && (
+          <InlineAlert
+            className={hasStatus ? "projects__refresh-warning" : undefined}
+            tone={hasStatus ? "warning" : "danger"}
+            title={hasStatus ? "Couldn't refresh projects" : "Couldn't load projects"}
+            action={
+              <Button size="sm" icon={RotateCcw} loading={status.fetching} onClick={() => void status.refetch()}>
+                {status.fetching ? "Retrying…" : "Retry"}
+              </Button>
+            }
+          >
+            {hasStatus ? "Showing the last loaded projects." : "Try loading your projects again."}
+          </InlineAlert>
+        )}
         {status.loading ? (
           <SkeletonList rows={3} label="Loading projects" />
-        ) : projects.length === 0 ? (
+        ) : !hasStatus ? null : projects.length === 0 ? (
           <EmptyState
             icon={FolderGit2}
             title="No projects yet"

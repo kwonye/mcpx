@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
+import { invalidate } from "../../src/renderer/lib/query";
 import { ProjectsView } from "../../src/renderer/views/projects/ProjectsView";
 import { installApi, renderWithProviders, server, statusReport, type TestApi } from "./helpers";
 
@@ -16,6 +18,54 @@ describe("ProjectsView", () => {
         { id: "ctx", name: "context7", version: "1", enabled: true, projectOverrides: { "/Users/ana/src/web": { enabled: false } }, components: {}, discovered: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] } }
       ]);
     });
+  });
+
+  it("distinguishes loading, load failure and a successful empty retry", async () => {
+    const empty = statusReport({ daemon: { running: false } });
+    const initial = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    const retry = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.status.get.mockReturnValueOnce(initial.promise).mockReturnValueOnce(retry.promise);
+    renderWithProviders(<ProjectsView />);
+
+    expect(screen.getByRole("status", { name: "Loading projects" })).toBeInTheDocument();
+    expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
+    const privateDetails = "Unable to read /Users/test/private/config.json";
+    await act(async () => { initial.reject(new Error(privateDetails)); });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load projects");
+    expect(alert).not.toHaveTextContent(privateDetails);
+    expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
+
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(within(alert).getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    expect(screen.queryByRole("status", { name: "Loading projects" })).not.toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(2);
+    expect(api.status.tokenCounts).not.toHaveBeenCalled();
+
+    await act(async () => { retry.resolve(empty); });
+    expect(await screen.findByText("No projects yet")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.projects.add).not.toHaveBeenCalled();
+    expect(api.projects.remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last loaded project visible when refresh fails", async () => {
+    renderWithProviders(<ProjectsView />);
+    expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+
+    api.status.get.mockRejectedValueOnce(new Error("Internal diagnostic"));
+    await act(async () => { await invalidate(STATUS_KEY); });
+
+    const warning = await screen.findByText("Couldn't refresh projects");
+    expect(warning.closest('[role="status"]')).toHaveTextContent("Showing the last loaded projects.");
+    expect(warning.closest('[role="status"]')).not.toHaveTextContent("Internal diagnostic");
+    expect(screen.getByRole("list", { name: "Projects" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(warning).not.toBeInTheDocument());
+    expect(api.status.get).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
   });
 
   it("can add another project even when one is already selected", async () => {
