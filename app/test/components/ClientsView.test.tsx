@@ -78,6 +78,52 @@ describe("ClientsView", () => {
     await waitFor(() => expect(api.management.rollback).toHaveBeenCalledWith("op-1"));
   });
 
+  it("shows watch-only apps as watching even with an old sync record, and per-installation server counts", async () => {
+    // Real convention: report clientIds are installation ids — the bare harness id
+    // for global installs, a scoped id for project installs (see installationAdapters).
+    const projectId = "claude@/Users/ana/src/api";
+    const otherProjectId = "claude@/Users/ana/src/docs";
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const mapping = (clientId: string, managed: boolean, status = "SYNCED") => ({ clientId, managed, status });
+    api.status.get.mockResolvedValue(statusReport({
+      servers: [
+        server("github", { clients: [mapping("claude", true), mapping(projectId, true), mapping(otherProjectId, false, "ERROR")] }),
+        server("linear", { clients: [mapping("claude", true), mapping(projectId, false), mapping(otherProjectId, false, "ERROR")] })
+      ]
+    }));
+    api.management.snapshot.mockResolvedValue({
+      revision: 4, capturedAt: new Date().toISOString(), servers: [], skills: [], packages: [], plugins: [], operations: [],
+      harnesses: [
+        harness("claude", "Claude Code", { id: "claude", mode: "observe", sync: { status: "SYNCED", lastSyncAt: twoHoursAgo } }),
+        harness("claude", "Claude Code · api", { id: projectId, scope: "project", projectPath: "/Users/ana/src/api", configPath: "/Users/ana/src/api/.mcp.json", mode: "selected", sync: { status: "SYNCED" } }),
+        harness("claude", "Claude Code · docs", { id: otherProjectId, scope: "project", projectPath: "/Users/ana/src/docs", configPath: "/Users/ana/src/docs/.mcp.json", mode: "observe", sync: { status: "ERROR", lastSyncAt: twoHoursAgo } }),
+        harness("claude", "Claude Code · web", { id: "claude@/Users/ana/src/web", scope: "project", projectPath: "/Users/ana/src/web", detected: false, mode: "observe", sync: { status: "SYNCED" } })
+      ]
+    });
+    renderWithProviders(<ClientsView />);
+    const installed = await screen.findByRole("list", { name: "Installed apps" });
+
+    const globalRow = within(installed).getByText("Claude Code").closest("li") as HTMLElement;
+    expect(within(globalRow).getByText("Watching only")).toBeInTheDocument();
+    expect(within(globalRow).queryByText("Synced")).not.toBeInTheDocument();
+    expect(within(globalRow).getByText(/^2 servers · previously synced 2 hr ago/)).toBeInTheDocument();
+
+    const projectRow = within(installed).getByText("Claude Code · api").closest("li") as HTMLElement;
+    expect(within(projectRow).getByText(/^1 server · /)).toBeInTheDocument();
+    expect(within(projectRow).getByRole("combobox", { name: "How mcpx manages Claude Code · api" })).toHaveValue("selected");
+
+    const otherProjectRow = within(installed).getByText("Claude Code · docs").closest("li") as HTMLElement;
+    expect(within(otherProjectRow).getByText(/^No servers yet · /)).toBeInTheDocument();
+    expect(within(otherProjectRow).getByText("Watching only")).toBeInTheDocument();
+    expect(within(otherProjectRow).queryByText(/previously synced|Sync failed/)).not.toBeInTheDocument();
+
+    // A missing project configuration stays discoverable, not masked as watching.
+    const missing = screen.getByRole("list", { name: "Apps not installed" });
+    const missingRow = within(missing).getByText("Claude Code · web").closest("li") as HTMLElement;
+    expect(within(missingRow).getByText("Not installed")).toBeInTheDocument();
+    expect(within(missingRow).queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
   it("falls back to the status report when the background service is down", async () => {
     api.management.snapshot.mockRejectedValue(new Error("connect ENOENT"));
     api.status.get.mockResolvedValue(statusReport({ clients: { cursor: { status: "SYNCED" }, "claude-desktop": { status: "SKIPPED" } } }));

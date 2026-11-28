@@ -40,8 +40,10 @@ function serverCountFor(report: StatusReport | undefined, clientId: string): num
 export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: StatusReport): ClientEntry[] {
   return harnesses.map((harness) => {
     const sync = harness.sync as ClientConfig;
+    const watching = harness.detected && harness.mode === "observe";
     let state = harness.detected ? deriveClientState(sync) : deriveClientState({ status: "SKIPPED" });
-    if (harness.detected && harness.mode === "observe" && !sync) {
+    // Watch-only wins over any retained sync record: that record predates the mode change.
+    if (watching) {
       state = { label: "Watching only", tone: "neutral", managed: false, detail: "mcpx doesn't change this app's settings." };
     }
     return {
@@ -53,9 +55,11 @@ export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: 
       scope: harness.scope,
       projectPath: harness.projectPath,
       mode: harness.mode,
-      lastSyncAt: sync?.lastSyncAt,
+      // The last attempt may have failed; only claim a past sync in watch-only mode if it succeeded.
+      lastSyncAt: watching && sync?.status !== "SYNCED" ? undefined : sync?.lastSyncAt,
       configPath: harness.configPath ?? undefined,
-      serverCount: serverCountFor(report, harness.harness)
+      // Status report client ids are installation ids (`installationAdapters`), not harness ids.
+      serverCount: serverCountFor(report, harness.id)
     };
   });
 }
@@ -190,8 +194,9 @@ function ClientRow({ entry, onScan }: { entry: ClientEntry; onScan?: () => void 
   });
 
   const location = entry.projectPath ? tildify(entry.projectPath) : entry.configPath ? tildify(entry.configPath) : null;
+  const syncLabel = entry.mode === "observe" ? "previously synced" : "synced";
   const subtitle = entry.detected
-    ? [entry.serverCount > 0 ? plural(entry.serverCount, "server") : "No servers yet", synced ? `synced ${synced}` : null, location].filter(Boolean).join(" · ")
+    ? [entry.serverCount > 0 ? plural(entry.serverCount, "server") : "No servers yet", synced ? `${syncLabel} ${synced}` : null, location].filter(Boolean).join(" · ")
     : entry.state.detail;
 
   return (
