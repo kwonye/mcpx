@@ -27,6 +27,33 @@ describe("Popover", () => {
     expect(api.auth.dismiss).toHaveBeenCalledWith("linear");
   });
 
+  it("gives repeated attention actions the server and state as accessible context", async () => {
+    api.status.get.mockResolvedValue(statusReport({
+      servers: [server("github"), server("linear"), server("slack"), server("notion")]
+    }));
+    api.auth.pending.mockResolvedValue([{ serverName: "linear" }, { serverName: "slack" }]);
+    api.status.tokenCounts.mockResolvedValue({
+      gatewayRunning: true,
+      counts: {
+        github: { tools: 0, resources: 0, prompts: 0, total: 0, error: "Fixture error" },
+        notion: { tools: 0, resources: 0, prompts: 0, total: 0, error: "Fixture error" }
+      },
+      totalGlobalTokens: 0, totalProjectTokens: {}
+    });
+    renderPopover();
+
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    const signInButtons = await within(attention).findAllByRole("button", { name: "Sign in" });
+    expect(signInButtons).toHaveLength(2);
+    expect(signInButtons[0]).toHaveAccessibleDescription("linear Needs sign-in");
+    expect(signInButtons[1]).toHaveAccessibleDescription("slack Needs sign-in");
+
+    const detailsButtons = await within(attention).findAllByRole("button", { name: "Details" });
+    expect(detailsButtons).toHaveLength(2);
+    expect(detailsButtons[0]).toHaveAccessibleDescription("github Error");
+    expect(detailsButtons[1]).toHaveAccessibleDescription("notion Error");
+  });
+
   it("toggles servers and shows gateway state", async () => {
     renderPopover();
     expect(await screen.findByText("Running")).toBeInTheDocument();

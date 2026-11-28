@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { AppWindow, ExternalLink, LogIn, Plus, Power, RotateCw, X } from "lucide-react";
 import { Button, IconButton, InlineAlert, Menu, Skeleton, StatusDot, StatusLabel, Switch } from "../components/ui";
 import { api } from "../lib/api";
@@ -103,16 +103,20 @@ export function Popover() {
 }
 
 function AttentionRow({ server }: { server: ServerView }) {
+  // Several rows can each show "Sign in"/"Details"; describe each button by
+  // its row (server name + state) so assistive tech can tell them apart.
+  // Keep a text separator between the name and state in that description.
+  const describedBy = useId();
   return (
     <li className="popover__row">
-      <div className="popover__row-text">
-        <span className="popover__name">{server.name}</span>
+      <div className="popover__row-text" id={describedBy}>
+        <span className="popover__name">{server.name}</span>{" "}
         <StatusLabel tone={server.state.tone}>{server.state.label}</StatusLabel>
       </div>
       {server.state.signIn ? (
-        <Button size="sm" variant="primary" icon={LogIn} onClick={() => void api().auth.request(server.name).catch(() => {})}>Sign in</Button>
+        <Button size="sm" variant="primary" icon={LogIn} aria-describedby={describedBy} onClick={() => void api().auth.request(server.name).catch(() => {})}>Sign in</Button>
       ) : (
-        <Button size="sm" onClick={() => void api().app.openDashboard({ route: "servers" }).catch(() => {})}>Details</Button>
+        <Button size="sm" aria-describedby={describedBy} onClick={() => void api().app.openDashboard({ route: "servers" }).catch(() => {})}>Details</Button>
       )}
       {server.pendingAuth && (
         <IconButton icon={X} size="sm" label={`Dismiss sign-in reminder for ${server.name}`} onClick={() => void api().auth.dismiss(server.name).catch(() => {})} tooltipAlign="end" />
