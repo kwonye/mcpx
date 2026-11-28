@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { History } from "lucide-react";
 import { Button, ConfirmDialog, List, ListRow, Section, StatusLabel, useToast } from "../../components/ui";
 import type { Tone } from "../../components/ui/Badge";
@@ -23,6 +23,8 @@ const VISIBLE = 8;
 
 /** The operations log: what mcpx changed in your apps, with undo for adoptions. */
 export function ActivitySection({ operations }: { operations: Operation[] }) {
+  const id = useId();
+  const listId = `${id}-list`;
   const toast = useToast();
   const [showAll, setShowAll] = useState(false);
   const [undoing, setUndoing] = useState<Operation | null>(null);
@@ -34,32 +36,51 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
       title="Recent activity"
       description="Changes mcpx made to your apps. Moves can be undone."
       variant="plain"
-      actions={sorted.length > VISIBLE ? <Button size="sm" variant="ghost" onClick={() => setShowAll((value) => !value)}>{showAll ? "Show less" : `Show all ${sorted.length}`}</Button> : undefined}
+      actions={sorted.length > VISIBLE ? (
+        <Button size="sm" variant="ghost" aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll((value) => !value)}>
+          {showAll ? "Show less" : `Show all ${sorted.length}`}
+        </Button>
+      ) : undefined}
     >
       {sorted.length === 0 ? (
         <p className="text-muted">Nothing yet.</p>
       ) : (
-        <List label="Recent activity">
-          {shown.map((operation) => {
-            const phase = PHASE[operation.phase] ?? { label: operation.phase, tone: "neutral" as Tone };
-            const canUndo = operation.undoable && (operation.phase === "complete" || operation.phase === "recovery-required");
-            return (
-              <ListRow
-                key={operation.id}
-                leading={<span className="row-icon"><History size={15} strokeWidth={1.75} /></span>}
-                title={operation.label}
-                subtitle={[relativeTime(operation.startedAt), operation.message].filter(Boolean).join(" · ")}
-                meta={<StatusLabel tone={phase.tone} pulse={operation.phase === "applying"}>{phase.label}</StatusLabel>}
-                trailing={canUndo ? <Button size="sm" onClick={() => setUndoing(operation)}>{operation.phase === "recovery-required" ? "Recover" : "Undo"}</Button> : undefined}
-              >
-                {operation.phase === "applying" && <progress className="activity__progress" max={1} value={operation.progress} aria-label={`${operation.label} progress`} />}
-                {operation.details && operation.details.length > 0 && (
-                  <ul className="row-note activity__details">{operation.details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>
-                )}
-              </ListRow>
-            );
-          })}
-        </List>
+        <div id={listId}>
+          <List label="Recent activity">
+            {shown.map((operation) => {
+              const phase = PHASE[operation.phase] ?? { label: operation.phase, tone: "neutral" as Tone };
+              const canUndo = operation.undoable && (operation.phase === "complete" || operation.phase === "recovery-required");
+              const labelId = `${id}-${operation.id}-label`;
+              const timeId = `${id}-${operation.id}-time`;
+              const relative = relativeTime(operation.startedAt);
+              return (
+                <ListRow
+                  key={operation.id}
+                  leading={<span className="row-icon"><History size={15} strokeWidth={1.75} /></span>}
+                  title={<span id={labelId}>{operation.label}</span>}
+                  subtitle={relative || operation.message ? (
+                    <>
+                      {relative && <time id={timeId} dateTime={operation.startedAt}>{relative}</time>}
+                      {relative && operation.message && " · "}
+                      {operation.message}
+                    </>
+                  ) : undefined}
+                  meta={<StatusLabel tone={phase.tone} pulse={operation.phase === "applying"}>{phase.label}</StatusLabel>}
+                  trailing={canUndo ? (
+                    <Button size="sm" aria-describedby={relative ? `${labelId} ${timeId}` : labelId} onClick={() => setUndoing(operation)}>
+                      {operation.phase === "recovery-required" ? "Recover" : "Undo"}
+                    </Button>
+                  ) : undefined}
+                >
+                  {operation.phase === "applying" && <progress className="activity__progress" max={1} value={operation.progress} aria-label={`${operation.label} progress`} />}
+                  {operation.details && operation.details.length > 0 && (
+                    <ul className="row-note activity__details">{operation.details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>
+                  )}
+                </ListRow>
+              );
+            })}
+          </List>
+        </div>
       )}
       <ConfirmDialog
         open={undoing !== null}
