@@ -75,11 +75,58 @@ describe("ServersView", () => {
     expect(await screen.findByText("Signed in to linear")).toBeInTheDocument();
   });
 
+  it("filters servers by name while keeping order and global totals", async () => {
+    renderServers();
+    const search = await screen.findByRole("searchbox", { name: "Search servers" });
+    await screen.findByText("3.4k tokens of context in total");
+    fireEvent.change(search, { target: { value: "  S " } });
+    const rows = within(screen.getByRole("list", { name: "Servers" })).getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("postgres");
+    expect(rows[1]).toContain("slack");
+    expect(screen.getByText("4 servers")).toBeInTheDocument();
+    expect(screen.getByText("1 connected")).toBeInTheDocument();
+    expect(screen.getByText("3.4k tokens of context in total")).toBeInTheDocument();
+    expect(screen.getByText("2 matching servers")).toHaveAttribute("role", "status");
+    expect(screen.queryByText("Add your first server")).not.toBeInTheDocument();
+    expect(api.servers.setEnabled).not.toHaveBeenCalled();
+    expect(api.servers.remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps server actions attached to the matching row", async () => {
+    renderServers();
+    const search = await screen.findByRole("searchbox", { name: "Search servers" });
+    fireEvent.change(search, { target: { value: "Slack" } });
+    const list = screen.getByRole("list", { name: "Servers" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    fireEvent.click(within(list).getByRole("switch", { name: "slack enabled" }));
+    await waitFor(() => expect(api.servers.setEnabled).toHaveBeenCalledWith("slack", true));
+    fireEvent.click(within(list).getByRole("button", { name: /^slack, / }));
+    expect(await screen.findByRole("heading", { name: "slack", level: 1 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to servers" }));
+    expect(screen.getByRole("searchbox", { name: "Search servers" })).toHaveValue("Slack");
+    expect(within(screen.getByRole("list", { name: "Servers" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("shows a distinct no-results state that clears the search", async () => {
+    renderServers();
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search servers" }), { target: { value: "nope" } });
+    expect(screen.getByText("No matching servers")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Servers" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Add your first server")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    const search = screen.getByRole("searchbox", { name: "Search servers" });
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+    expect(within(screen.getByRole("list", { name: "Servers" })).getAllByRole("listitem")).toHaveLength(4);
+  });
+
   it("explains the product in its empty state", async () => {
     api.status.get.mockResolvedValue(statusReport());
     renderServers();
     expect(await screen.findByText("Add your first server")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add server" })).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search servers" })).not.toBeInTheDocument();
   });
 
   it("offers a retry when status cannot load", async () => {

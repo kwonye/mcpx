@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Plus, RotateCw, ScanSearch, Server } from "lucide-react";
-import { Button, ConfirmDialog, EmptyState, InlineAlert, List, SkeletonList, useToast } from "../../components/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, RotateCw, ScanSearch, Search, Server } from "lucide-react";
+import { Button, ConfirmDialog, EmptyState, InlineAlert, Input, List, SkeletonList, useToast } from "../../components/ui";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatTokens, plural } from "../../lib/format";
@@ -19,6 +19,8 @@ export function ServersView() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<ServerView | null>(null);
+  const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (intent?.type === "add-server") {
@@ -28,6 +30,8 @@ export function ServersView() {
   }, [intent, clearIntent]);
 
   const sorted = useMemo(() => sortByAttention(servers), [servers]);
+  const needle = query.trim().toLowerCase();
+  const visible = needle ? sorted.filter((server) => server.name.toLowerCase().includes(needle)) : sorted;
   const names = servers.map((server) => server.name);
   const editingServer = editing ? servers.find((server) => server.name === editing) ?? null : null;
 
@@ -106,11 +110,40 @@ export function ServersView() {
               {gatewayRunning && <span>{connected} connected</span>}
               {total !== undefined && total > 0 && <span>{formatTokens(total)} tokens of context in total</span>}
             </p>
-            <List label="Servers">
-              {sorted.map((server) => (
-                <ServerRow key={server.name} server={server} onEdit={() => setEditing(server.name)} onRemove={() => setRemoving(server)} />
-              ))}
-            </List>
+            <div className="toolbar">
+              <Input
+                ref={searchInput}
+                label="Search servers"
+                hideLabel
+                type="search"
+                placeholder="Search servers by name"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                leading={<Search size={14} />}
+              />
+            </div>
+            <p className="visually-hidden" role="status">
+              {needle ? plural(visible.length, "matching server") : "Showing all servers"}
+            </p>
+            {visible.length === 0 ? (
+              <EmptyState
+                size="sm"
+                title="No matching servers"
+                description="Try a different name or clear the search."
+                actions={
+                  <Button size="sm" onClick={() => {
+                    setQuery("");
+                    searchInput.current?.focus();
+                  }}>Clear search</Button>
+                }
+              />
+            ) : (
+              <List label="Servers">
+                {visible.map((server) => (
+                  <ServerRow key={server.name} server={server} onEdit={() => setEditing(server.name)} onRemove={() => setRemoving(server)} />
+                ))}
+              </List>
+            )}
           </div>
         )}
       </PageBody>
