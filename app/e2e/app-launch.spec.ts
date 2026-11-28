@@ -52,6 +52,24 @@ test.describe("app launch", () => {
 });
 
 test.describe("dashboard window", () => {
+  test("bundled fixtures ignore an inherited dev renderer URL", () => {
+    const previousRendererUrl = process.env.ELECTRON_RENDERER_URL;
+    const devRendererUrl = "http://127.0.0.1:1";
+    process.env.ELECTRON_RENDERER_URL = devRendererUrl;
+    try {
+      const sandbox = createSandbox();
+      try {
+        expect(sandbox.env).not.toHaveProperty("ELECTRON_RENDERER_URL");
+        expect(process.env.ELECTRON_RENDERER_URL).toBe(devRendererUrl);
+      } finally {
+        cleanupSandbox(sandbox);
+      }
+    } finally {
+      if (previousRendererUrl === undefined) delete process.env.ELECTRON_RENDERER_URL;
+      else process.env.ELECTRON_RENDERER_URL = previousRendererUrl;
+    }
+  });
+
   test("can open and render dashboard content", async () => {
     const sandbox = createSandbox();
     let app: ElectronApplication | undefined;

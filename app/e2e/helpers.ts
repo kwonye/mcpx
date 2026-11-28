@@ -39,20 +39,24 @@ export function createSandbox(options: { config?: object } = {}): Sandbox {
   mkdirSync(join(configHome, "mcpx"), { recursive: true });
   writeFileSync(join(configHome, "mcpx", "config.json"), JSON.stringify(config));
 
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    MCPX_CONFIG_HOME: configHome,
+    MCPX_DATA_HOME: dataHome,
+    MCPX_STATE_HOME: stateHome,
+    MCPX_TELEMETRY_DISABLED: "1",
+    MCPX_NO_UPDATE: "1"
+  };
+  // Always exercise the bundled renderer, even when launched from a dev shell.
+  delete env.ELECTRON_RENDERER_URL;
+
   return {
     launchArgs: [
       `--user-data-dir=${join(home, "electron-data")}`,
       ...(process.platform === "linux" && process.getuid?.() === 0 ? ["--no-sandbox"] : [])
     ],
-    env: {
-      ...process.env,
-      HOME: home,
-      MCPX_CONFIG_HOME: configHome,
-      MCPX_DATA_HOME: dataHome,
-      MCPX_STATE_HOME: stateHome,
-      MCPX_TELEMETRY_DISABLED: "1",
-      MCPX_NO_UPDATE: "1"
-    },
+    env,
     stateHome,
     dirs: [home, configHome, dataHome, stateHome]
   };
