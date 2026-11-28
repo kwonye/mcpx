@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./Tabs.css";
 
 export interface TabItem<T extends string> {
@@ -18,13 +18,14 @@ interface TabsProps<T extends string> {
   children?: ReactNode;
 }
 
-/** WAI-ARIA tabs with roving focus (arrow keys, Home/End). */
+/** WAI-ARIA tabs with roving focus and manual activation (Enter/Space). */
 export function Tabs<T extends string>({ items, value, onChange, label, trailing, children }: TabsProps<T>) {
   const baseId = useId();
   const refs = useRef(new Map<T, HTMLButtonElement>());
+  const [focusedTab, setFocusedTab] = useState<T | null>(null);
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const index = items.findIndex((item) => item.id === value);
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     let next = index;
     if (event.key === "ArrowRight") next = (index + 1) % items.length;
     else if (event.key === "ArrowLeft") next = (index - 1 + items.length) % items.length;
@@ -32,16 +33,21 @@ export function Tabs<T extends string>({ items, value, onChange, label, trailing
     else if (event.key === "End") next = items.length - 1;
     else return;
     event.preventDefault();
-    const target = items[next];
-    onChange(target.id);
-    refs.current.get(target.id)?.focus();
+    refs.current.get(items[next].id)?.focus();
   }
 
   return (
     <div className="ui-tabs">
       <div className="ui-tabs__bar">
-        <div role="tablist" aria-label={label} className="ui-tabs__list" onKeyDown={onKeyDown}>
-          {items.map((item) => {
+        <div
+          role="tablist"
+          aria-label={label}
+          className="ui-tabs__list"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(null);
+          }}
+        >
+          {items.map((item, index) => {
             const selected = item.id === value;
             return (
               <button
@@ -54,9 +60,11 @@ export function Tabs<T extends string>({ items, value, onChange, label, trailing
                 role="tab"
                 id={`${baseId}-tab-${item.id}`}
                 aria-selected={selected}
-                aria-controls={`${baseId}-panel`}
-                tabIndex={selected ? 0 : -1}
+                aria-controls={`${baseId}-panel-${item.id}`}
+                tabIndex={item.id === (focusedTab ?? value) ? 0 : -1}
                 className="ui-tabs__tab"
+                onFocus={() => setFocusedTab(item.id)}
+                onKeyDown={(event) => onKeyDown(event, index)}
                 onClick={() => onChange(item.id)}
               >
                 {item.label}
@@ -67,9 +75,19 @@ export function Tabs<T extends string>({ items, value, onChange, label, trailing
         </div>
         {trailing && <div className="ui-tabs__trailing">{trailing}</div>}
       </div>
-      <div role="tabpanel" id={`${baseId}-panel`} aria-labelledby={`${baseId}-tab-${value}`} className="ui-tabs__panel">
-        {children}
-      </div>
+      {items.map((item) => (
+        <div
+          key={item.id}
+          role="tabpanel"
+          id={`${baseId}-panel-${item.id}`}
+          aria-labelledby={`${baseId}-tab-${item.id}`}
+          className="ui-tabs__panel"
+          hidden={item.id !== value}
+          tabIndex={item.id === value ? 0 : -1}
+        >
+          {item.id === value && children}
+        </div>
+      ))}
     </div>
   );
 }

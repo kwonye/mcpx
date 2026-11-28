@@ -84,5 +84,7 @@
 }
 
 .ui-tabs__panel:focus-visible {
-  box-shadow: none;
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
 }
