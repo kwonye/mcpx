@@ -83,12 +83,12 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
         </List>
       )}
 
-      <ListingDialog listing={selected} sourceName={selected ? sourceName(selected.marketplace) : ""} onClose={() => setSelected(null)} />
+      {selected && <ListingDialog key={selected.id} listing={selected} sourceName={sourceName(selected.marketplace)} onClose={() => setSelected(null)} />}
     </div>
   );
 }
 
-function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceListing | null; sourceName: string; onClose: () => void }) {
+function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceListing; sourceName: string; onClose: () => void }) {
   const toast = useToast();
   const [detail, setDetail] = useState<MarketplacePluginDetail | null>(null);
   const inspect = useMutation(async (id: string) => {
@@ -101,65 +101,61 @@ function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceL
     onClose();
   });
 
-  const listingId = listing?.id ?? null;
+  const { run: runInspection } = inspect;
+  const listingId = listing.id;
   useEffect(() => {
-    setDetail(null);
-    inspect.reset();
-    install.reset();
-    if (listingId) void inspect.run(listingId);
-  }, [listingId]); // eslint-disable-line react-hooks/exhaustive-deps
+    void runInspection(listingId);
+  }, [listingId, runInspection]);
 
   const view = detail ?? listing;
-  const installed = view?.installed;
+  const installed = view.installed;
 
   return (
     <Dialog
-      open={listing !== null}
+      open
       onClose={onClose}
-      title={view?.displayName ?? ""}
-      description={[sourceName, view?.version ? `v${view.version}` : null, view?.author?.name].filter(Boolean).join(" · ")}
+      title={view.displayName}
+      description={[sourceName, view.version ? `v${view.version}` : null, view.author?.name].filter(Boolean).join(" · ")}
       placement="right"
       dismissible={!install.pending}
-      footer={view && (
+      footer={(
         <>
           {view.homepage && <a className="ui-button ui-button--ghost ui-button--md" href={view.homepage} target="_blank" rel="noreferrer">Homepage</a>}
           <Button
             variant="primary"
             loading={install.pending}
             disabled={installed || !view.compatible}
-            onClick={() => void install.run(view.id)}
+            onClick={() => void install.run(listingId)}
           >
             {installed ? "Installed" : view.compatible ? "Install" : "Not supported"}
           </Button>
         </>
       )}
     >
-      {view && (
-        <div className="view-stack">
-          <p>{view.description || "No description provided."}</p>
-          {install.error && <InlineAlert tone="danger" title="Couldn't install">{install.error}</InlineAlert>}
-          {inspect.pending && <p className="summary-line"><Spinner /> Checking what it includes…</p>}
-          {inspect.error && <InlineAlert tone="warning">Couldn't read the full details: {inspect.error}</InlineAlert>}
-          <div>
-            <p className="addon-detail__heading">Will install</p>
-            {view.supportedCapabilities.length > 0
-              ? <div className="chip-list">{view.supportedCapabilities.map((item) => <Badge key={item}>{componentLabel(item)}</Badge>)}</div>
-              : <p className="text-muted">Nothing mcpx can install.</p>}
-          </div>
-          {view.unsupportedCapabilities.length > 0 && (
-            <div>
-              <p className="addon-detail__heading">Not supported by mcpx</p>
-              <div className="chip-list">{view.unsupportedCapabilities.map((item) => <Badge key={item} tone="warning">{componentLabel(item)}</Badge>)}</div>
-            </div>
-          )}
-          {view.tags.length > 0 && (
-            <div>
-              <p className="addon-detail__heading">Tags</p>
-              <div className="chip-list">{view.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}</div>
-            </div>
-          )}
+      <div className="view-stack">
+        <p>{view.description || "No description provided."}</p>
+        {install.error && <InlineAlert tone="danger" title="Couldn't install">{install.error}</InlineAlert>}
+        {inspect.pending && <p className="summary-line"><Spinner /> Checking what it includes…</p>}
+        {inspect.error && <InlineAlert tone="warning">Couldn't read the full details: {inspect.error}</InlineAlert>}
+        <div>
+          <p className="addon-detail__heading">Will install</p>
+          {view.supportedCapabilities.length > 0
+            ? <div className="chip-list">{view.supportedCapabilities.map((item) => <Badge key={item}>{componentLabel(item)}</Badge>)}</div>
+            : <p className="text-muted">Nothing mcpx can install.</p>}
         </div>
-      )}
+        {view.unsupportedCapabilities.length > 0 && (
+          <div>
+            <p className="addon-detail__heading">Not supported by mcpx</p>
+            <div className="chip-list">{view.unsupportedCapabilities.map((item) => <Badge key={item} tone="warning">{componentLabel(item)}</Badge>)}</div>
+          </div>
+        )}
+        {view.tags.length > 0 && (
+          <div>
+            <p className="addon-detail__heading">Tags</p>
+            <div className="chip-list">{view.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}</div>
+          </div>
+        )}
+      </div>
     </Dialog>
   );
 }

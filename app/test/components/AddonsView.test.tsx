@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { MarketplaceListing } from "@mcpx/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { MarketplaceListing, MarketplacePluginDetail } from "@mcpx/core";
 import { AddonsView } from "../../src/renderer/views/addons/AddonsView";
 import { installApi, renderWithProviders, type TestApi } from "./helpers";
 
@@ -79,6 +79,68 @@ describe("Add-ons: discover and sources", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Install" }));
     await waitFor(() => expect(api.marketplaces.install).toHaveBeenCalledWith("team/sentry"));
     expect(await screen.findByText("Installed p")).toBeInTheDocument();
+  });
+
+  it.each(["resolves", "rejects"])("keeps Docs selected when the closed Sentry inspection %s", async (outcome) => {
+    const sentry = Promise.withResolvers<MarketplacePluginDetail>();
+    const docs = Promise.withResolvers<MarketplacePluginDetail>();
+    api.marketplaces.inspect.mockImplementationOnce(() => sentry.promise).mockImplementationOnce(() => docs.promise);
+    const docsDetail: MarketplacePluginDetail = {
+      id: "team/docs", name: "docs", displayName: "Docs", marketplace: "team", description: "Full Docs details",
+      tags: [], source: "acme/plugins", supportedCapabilities: [], unsupportedCapabilities: ["agents"],
+      compatible: false, installed: false, manifest: null, discovered
+    };
+
+    renderWithProviders(<AddonsView />);
+    fireEvent.click(screen.getByRole("tab", { name: "Discover" }));
+    const sentryRow = await screen.findByRole("button", { name: "Sentry details" });
+    const docsRow = screen.getByRole("button", { name: "Docs details" });
+    sentryRow.focus();
+    fireEvent.click(sentryRow);
+    const sentrySheet = screen.getByRole("dialog", { name: "Sentry" });
+    expect(api.marketplaces.inspect).toHaveBeenNthCalledWith(1, "team/sentry");
+    expect(within(sentrySheet).getByRole("button", { name: "Install" })).toHaveFocus();
+    fireEvent.keyDown(sentrySheet, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(sentryRow).toHaveFocus();
+
+    docsRow.focus();
+    fireEvent.click(docsRow);
+    const docsSheet = screen.getByRole("dialog", { name: "Docs" });
+    expect(docsSheet).toHaveFocus();
+    expect(api.marketplaces.inspect).toHaveBeenNthCalledWith(2, "team/docs");
+    expect(within(docsSheet).getByText(/Checking what it includes/)).toBeInTheDocument();
+
+    await act(async () => {
+      if (outcome === "resolves") {
+        sentry.resolve({
+          ...docsDetail, id: "team/sentry", name: "sentry", displayName: "Sentry", description: "Full Sentry details",
+          homepage: "https://sentry.example.test", supportedCapabilities: ["mcpServers"], unsupportedCapabilities: [], compatible: true
+        });
+      } else {
+        sentry.reject(new Error("Sentry inspection failed"));
+      }
+    });
+    expect(docsSheet).toHaveAccessibleName("Docs");
+    expect(docsSheet).toHaveFocus();
+    expect(within(docsSheet).queryByText(/Couldn't read the full details|Full Sentry details/)).not.toBeInTheDocument();
+    expect(within(docsSheet).getByText(/Checking what it includes/)).toBeInTheDocument();
+    expect(within(docsSheet).queryByRole("link", { name: "Homepage" })).not.toBeInTheDocument();
+    expect(within(docsSheet).queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+    const unavailable = within(docsSheet).getByRole("button", { name: "Not supported" });
+    expect(unavailable).toBeDisabled();
+    fireEvent.click(unavailable);
+    expect(api.marketplaces.install).not.toHaveBeenCalled();
+
+    await act(async () => { docs.resolve(docsDetail); });
+    expect(docsSheet).toHaveAccessibleName("Docs");
+    expect(within(docsSheet).getByText("Full Docs details")).toBeInTheDocument();
+    expect(within(docsSheet).queryByText(/Checking what it includes|Couldn't read the full details/)).not.toBeInTheDocument();
+    expect(unavailable).toBeDisabled();
+    fireEvent.keyDown(docsSheet, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(docsRow).toHaveFocus();
+    expect(api.marketplaces.install).not.toHaveBeenCalled();
   });
 
   it("refreshes every source from Discover", async () => {
