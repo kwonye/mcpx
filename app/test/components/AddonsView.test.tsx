@@ -241,4 +241,37 @@ describe("Add-ons: import / export", () => {
     await waitFor(() => expect(api.share.import).toHaveBeenLastCalledWith("/Users/ana/src/api", { locked: true, inputs: { LINEAR_API_KEY: "lin_1" } }));
     expect(await screen.findByText("Imported 1 server, 1 skill.")).toBeInTheDocument();
   });
+
+  it("clears a failed preview when the dialog is closed and reopened", async () => {
+    api = installApi((mock) => {
+      mock.share.import.mockRejectedValueOnce(new Error("No environment file in this folder"));
+    });
+    renderWithProviders(<AddonsView />);
+    const trigger = screen.getByRole("button", { name: "Import / export environment" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: /Import from a folder/ }));
+    const failed = await screen.findByRole("dialog", { name: "Import or export your environment" });
+    expect(await within(failed).findByText("No environment file in this folder")).toBeInTheDocument();
+    expect(within(failed).getByRole("button", { name: /Import from a folder/ })).toBeEnabled();
+
+    fireEvent.click(within(failed).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    fireEvent.click(trigger);
+    const reopened = await screen.findByRole("dialog", { name: "Import or export your environment" });
+    expect(within(reopened).getByRole("button", { name: /Export to a folder/ })).toBeEnabled();
+    expect(within(reopened).queryByText("No environment file in this folder")).not.toBeInTheDocument();
+
+    api.app.selectDirectory.mockResolvedValueOnce(null);
+    fireEvent.click(within(reopened).getByRole("button", { name: /Import from a folder/ }));
+    await waitFor(() => expect(api.app.selectDirectory).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(reopened).getByRole("button", { name: /Import from a folder/ })).toBeEnabled());
+    expect(screen.getByRole("dialog", { name: "Import or export your environment" })).toBeInTheDocument();
+    expect(within(reopened).queryByText("No environment file in this folder")).not.toBeInTheDocument();
+    expect(api.share.import).toHaveBeenCalledTimes(1);
+    expect(api.share.import).toHaveBeenCalledWith("/Users/ana/src/api", { locked: true, dryRun: true });
+    expect(api.share.export).not.toHaveBeenCalled();
+  });
 });

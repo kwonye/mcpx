@@ -55,7 +55,7 @@ export function AddonsView() {
           {tab === "sources" && <SourcesTab />}
         </Tabs>
       </PageBody>
-      <ShareDialog open={sharing} onClose={() => setSharing(false)} />
+      {sharing && <ShareDialog open onClose={() => setSharing(false)} />}
       <ConfirmDialog
         open={pendingTab !== null}
         title="Discard unsaved changes?"
