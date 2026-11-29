@@ -68,7 +68,7 @@ export function FirstRunNotice() {
             <SettingRow
               label="Anonymous usage analytics"
               description="Which features are used and how reliably, tied to a random ID you can reset."
-              control={<Switch checked={usage} onCheckedChange={setUsage} label="Anonymous usage analytics" />}
+              control={<Switch checked={usage} onCheckedChange={setUsage} label="Anonymous usage analytics" autoFocus />}
             />
             <SettingRow
               label="Crash reports"

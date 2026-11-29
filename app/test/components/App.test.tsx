@@ -31,8 +31,15 @@ describe("App shell", () => {
     render(<App />);
     expect(await screen.findByText("Help improve mcpx")).toBeInTheDocument();
     expect(await screen.findByRole("list", { name: "Servers" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Anonymous usage analytics" }));
+    const choose = screen.getByRole("button", { name: "Choose…" });
+    choose.focus();
+    // jsdom does not synthesize a button click from Enter or Space.
+    fireEvent.click(choose, { detail: 0 });
+    const usage = screen.getByRole("switch", { name: "Anonymous usage analytics" });
+    expect(usage).toHaveFocus();
+    fireEvent.click(usage);
+    expect(api.telemetry.updatePreferences).not.toHaveBeenCalled();
+    expect(api.telemetry.acknowledge).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save choices" }));
     await waitFor(() => expect(api.telemetry.acknowledge).toHaveBeenCalled());
     expect(api.telemetry.updatePreferences).toHaveBeenCalledWith({ usageAnalyticsEnabled: false, errorReportingEnabled: true });
