@@ -18,15 +18,22 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
 
   const all = listings.data ?? [];
   const categories = useMemo(() => [...new Set(all.map((entry) => entry.category).filter((value): value is string => Boolean(value)))].sort(), [all]);
+  const effectiveCategory = categories.includes(category) ? category : "";
+  const shouldResetCategory = category !== effectiveCategory && listings.data !== undefined && !listings.fetching && listings.error === undefined;
+
+  useEffect(() => {
+    if (shouldResetCategory) setCategory("");
+  }, [shouldResetCategory]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return all.filter((entry) => {
       if (source && entry.marketplace !== source) return false;
-      if (category && entry.category !== category) return false;
+      if (effectiveCategory && entry.category !== effectiveCategory) return false;
       if (!needle) return true;
       return [entry.name, entry.displayName, entry.description, entry.category, ...entry.tags].some((value) => value?.toLowerCase().includes(needle));
     });
-  }, [all, query, source, category]);
+  }, [all, query, source, effectiveCategory]);
   const refreshAll = useMutation(async () => {
     const results = await Promise.allSettled((sources.data ?? []).map((item) => api().marketplaces.refresh(item.name)));
     await refreshAddons();
@@ -44,7 +51,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
           {(sources.data ?? []).map((item) => <option key={item.name} value={item.name}>{item.displayName}</option>)}
         </Select>
         {categories.length > 0 && (
-          <Select label="Category" hideLabel value={category} onChange={(event) => setCategory(event.target.value)} className="ui-field--narrow">
+          <Select label="Category" hideLabel value={effectiveCategory} onChange={(event) => setCategory(event.target.value)} className="ui-field--narrow">
             <option value="">All categories</option>
             {categories.map((item) => <option key={item} value={item}>{item}</option>)}
           </Select>

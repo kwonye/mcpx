@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { MarketplaceListing } from "@mcpx/core";
 import { AddonsView } from "../../src/renderer/views/addons/AddonsView";
 import { installApi, renderWithProviders, type TestApi } from "./helpers";
 
@@ -85,6 +86,72 @@ describe("Add-ons: discover and sources", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Discover" }));
     fireEvent.click(await screen.findByRole("button", { name: "Check sources for new plugins" }));
     await waitFor(() => expect(api.marketplaces.refresh).toHaveBeenCalledWith("team"));
+  });
+
+  it("clears a selected category only after a successful refresh removes it", async () => {
+    const sentry: MarketplaceListing = {
+      id: "team/sentry", name: "sentry", displayName: "Sentry", marketplace: "team", description: "Tools",
+      category: "Monitoring", tags: [], source: "acme/plugins", supportedCapabilities: ["mcpServers"],
+      unsupportedCapabilities: [], compatible: true, installed: false
+    };
+    const docs = { ...sentry, id: "team/docs", name: "docs", displayName: "Docs", category: "Reference" };
+    const notes = { ...docs, id: "team/notes", name: "notes", displayName: "Notes", description: "Writing", category: "Writing" };
+    const partner = { ...docs, id: "partner/docs", marketplace: "partner", displayName: "Partner Docs", category: "Collaboration" };
+    const catalog = [sentry, docs, notes, partner];
+    api.marketplaces.browse.mockResolvedValue(catalog);
+
+    renderWithProviders(<AddonsView />);
+    fireEvent.click(screen.getByRole("tab", { name: "Discover" }));
+    const category = await screen.findByRole("combobox", { name: "Category" });
+    const source = screen.getByRole("combobox", { name: "Source" });
+    const search = screen.getByRole("searchbox", { name: "Search plugins" });
+    const refresh = screen.getByRole("button", { name: "Check sources for new plugins" });
+
+    fireEvent.change(source, { target: { value: "team" } });
+    fireEvent.change(search, { target: { value: "tools" } });
+    fireEvent.change(category, { target: { value: "Monitoring" } });
+    expect(within(category).getByRole("option", { name: "Writing" })).toBeInTheDocument();
+    expect(within(category).getByRole("option", { name: "Collaboration" })).toBeInTheDocument();
+
+    const updatedSentry = { ...sentry, displayName: "Updated Sentry" };
+    api.marketplaces.browse.mockResolvedValueOnce([updatedSentry, docs, notes, partner]);
+    fireEvent.click(refresh);
+    expect(await screen.findByRole("button", { name: "Updated Sentry details" })).toBeInTheDocument();
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(category).toHaveValue("Monitoring");
+    expect(screen.queryByRole("button", { name: "Docs details" })).not.toBeInTheDocument();
+
+    const failedRefresh = Promise.withResolvers<MarketplaceListing[]>();
+    api.marketplaces.browse.mockImplementationOnce(() => failedRefresh.promise);
+    fireEvent.click(refresh);
+    await waitFor(() => expect(api.marketplaces.browse).toHaveBeenCalledTimes(3));
+    expect(refresh).toBeDisabled();
+    expect(category).toHaveValue("Monitoring");
+    expect(screen.getByRole("button", { name: "Updated Sentry details" })).toBeInTheDocument();
+    failedRefresh.reject(new Error("Catalog unavailable"));
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(category).toHaveValue("Monitoring");
+    expect(screen.getByRole("button", { name: "Updated Sentry details" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Docs details" })).not.toBeInTheDocument();
+
+    api.marketplaces.browse.mockResolvedValueOnce([{ ...updatedSentry, category: "Reference" }, docs, notes, partner]);
+    fireEvent.click(refresh);
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(category).toHaveValue("");
+    expect(within(category).queryByRole("option", { name: "Monitoring" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Updated Sentry details" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Docs details" })).toBeInTheDocument();
+
+    fireEvent.click(refresh);
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(within(category).getByRole("option", { name: "Monitoring" })).toBeInTheDocument();
+    expect(category).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Sentry details" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Docs details" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Partner Docs details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Notes details" })).not.toBeInTheDocument();
+    expect(source).toHaveValue("team");
+    expect(search).toHaveValue("tools");
   });
 
   it("adds a source with an optional catalog path and toggles auto-update", async () => {
