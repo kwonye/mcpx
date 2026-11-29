@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { Copy, Download, RotateCw } from "lucide-react";
 import type { TelemetryStatus } from "@mcpx/core";
 import { Button, IconButton, InlineAlert, Section, SettingRow, SkeletonList, StatusLabel, Switch, useToast } from "../../components/ui";
@@ -7,7 +7,7 @@ import type { SecretBackendKind, UpdateCheckResult } from "../../../shared/ipc-c
 import { DESKTOP_PRODUCT_NAME } from "../../../shared/build-constants";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
-import { setQueryData, useMutation, useQuery, invalidate } from "../../lib/query";
+import { setQueryData, useMutation, useQuery, invalidate, type QueryState } from "../../lib/query";
 import { PageBody, PageHeader } from "../../shell/PageHeader";
 import { TELEMETRY_KEY, useTelemetryStatus } from "../../shell/FirstRunNotice";
 import { refreshStatus, useStatus } from "../../hooks/useServers";
@@ -32,7 +32,7 @@ export function SettingsView() {
           <>
             <GeneralSection settings={settings.data} />
             <SecretsSection />
-            <PrivacySection status={telemetry.data} />
+            <PrivacySection telemetry={telemetry} />
             <UpdatesSection settings={settings.data} />
             <AdvancedSection />
           </>
@@ -124,8 +124,17 @@ function platformStoreName(): string {
   return "the system keyring";
 }
 
-function PrivacySection({ status }: { status: TelemetryStatus | undefined }) {
+function PrivacySection({ telemetry }: { telemetry: QueryState<TelemetryStatus> }) {
   const toast = useToast();
+  const retryOwnsFocus = useRef(false);
+  const focusTargetId = useId();
+  const retryButtonRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    // Check ownership before the successful render removes the focused button.
+    return () => {
+      retryOwnsFocus.current &&= button.ownerDocument.activeElement === button;
+    };
+  }, []);
   const update = useMutation(async (patch: { usageAnalyticsEnabled?: boolean; errorReportingEnabled?: boolean }) => {
     setQueryData<TelemetryStatus>(TELEMETRY_KEY, (current) => current && { ...current, ...patch });
     try {
@@ -139,33 +148,73 @@ function PrivacySection({ status }: { status: TelemetryStatus | undefined }) {
     await invalidate(TELEMETRY_KEY);
     toast.success("Anonymous ID reset");
   });
+  const status = telemetry.data;
   const blocked = status?.blockedReason === "environment";
+
+  useLayoutEffect(() => {
+    if (!status || !retryOwnsFocus.current) return;
+    retryOwnsFocus.current = false;
+    document.getElementById(focusTargetId)?.focus();
+  }, [status, focusTargetId]);
 
   return (
     <Section
       title="Privacy & diagnostics"
       description={<>Never includes server names, prompts, URLs, file paths or secrets. <a href="https://github.com/kwonye/mcpx/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Privacy policy</a></>}
     >
-      {blocked && <div className="settings__note"><InlineAlert>Diagnostics are turned off by an environment variable on this computer.</InlineAlert></div>}
-      <SettingRow
-        label="Anonymous usage analytics"
-        description="Which features are used and how reliably they work."
-        control={<Switch checked={Boolean(status?.usageAnalyticsEnabled)} disabled={!status || blocked} busy={update.pending} label="Anonymous usage analytics" onCheckedChange={(value) => void update.run({ usageAnalyticsEnabled: value })} />}
-      />
-      <SettingRow
-        label="Crash reports"
-        description="Sanitized error stacks and native crash dumps. Crash dumps may contain fragments of memory."
-        control={<Switch checked={Boolean(status?.errorReportingEnabled)} disabled={!status || blocked} busy={update.pending} label="Crash reports" onCheckedChange={(value) => void update.run({ errorReportingEnabled: value })} />}
-      >
-        {update.error && <InlineAlert tone="danger" onDismiss={update.reset}>{update.error}</InlineAlert>}
-      </SettingRow>
-      <SettingRow
-        label="Anonymous ID"
-        description="Start over with a new random ID."
-        control={<Button size="sm" loading={reset.pending} onClick={() => void reset.run()} disabled={!status}>Reset ID</Button>}
-      >
-        {reset.error && <InlineAlert tone="danger" onDismiss={reset.reset}>{reset.error}</InlineAlert>}
-      </SettingRow>
+      {status ? (
+        <>
+          {blocked && <div className="settings__note"><InlineAlert>Diagnostics are turned off by an environment variable on this computer.</InlineAlert></div>}
+          <SettingRow
+            label="Anonymous usage analytics"
+            description="Which features are used and how reliably they work."
+            control={<Switch id={blocked ? undefined : focusTargetId} checked={status.usageAnalyticsEnabled} disabled={blocked} busy={update.pending} label="Anonymous usage analytics" onCheckedChange={(value) => void update.run({ usageAnalyticsEnabled: value })} />}
+          />
+          <SettingRow
+            label="Crash reports"
+            description="Sanitized error stacks and native crash dumps. Crash dumps may contain fragments of memory."
+            control={<Switch checked={status.errorReportingEnabled} disabled={blocked} busy={update.pending} label="Crash reports" onCheckedChange={(value) => void update.run({ errorReportingEnabled: value })} />}
+          >
+            {update.error && <InlineAlert tone="danger" onDismiss={update.reset}>{update.error}</InlineAlert>}
+          </SettingRow>
+          <SettingRow
+            label="Anonymous ID"
+            description="Start over with a new random ID."
+            control={<Button id={blocked ? focusTargetId : undefined} size="sm" loading={reset.pending} onClick={() => void reset.run()}>Reset ID</Button>}
+          >
+            {reset.error && <InlineAlert tone="danger" onDismiss={reset.reset}>{reset.error}</InlineAlert>}
+          </SettingRow>
+        </>
+      ) : telemetry.loading ? (
+        <SkeletonList rows={3} label="Loading privacy settings" />
+      ) : (
+        <div className="settings__note">
+          <InlineAlert
+            tone="danger"
+            title="Couldn't load privacy settings"
+            action={
+              <Button
+                ref={retryButtonRef}
+                size="sm"
+                icon={RotateCw}
+                aria-label="Retry"
+                aria-disabled={telemetry.fetching}
+                aria-busy={telemetry.fetching}
+                onBlur={() => { retryOwnsFocus.current = false; }}
+                onClick={({ currentTarget }) => {
+                  if (telemetry.fetching) return;
+                  retryOwnsFocus.current = currentTarget.ownerDocument.activeElement === currentTarget;
+                  void telemetry.refetch().then((result) => {
+                    if (result === undefined) retryOwnsFocus.current = false;
+                  });
+                }}
+              >
+                {telemetry.fetching ? "Retrying…" : "Retry"}
+              </Button>
+            }
+          />
+        </div>
+      )}
     </Section>
   );
 }
