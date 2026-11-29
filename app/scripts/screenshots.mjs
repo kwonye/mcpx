@@ -62,9 +62,10 @@ function installStub({ platform, data }) {
     },
     status: {
       get: async () => {
+        statusRequests += 1;
         if (data.slowStatus) await wait(60_000);
+        if (data.firstStatusError && statusRequests === 1) throw new Error("Status unavailable");
         if (data.detailStatus) {
-          statusRequests += 1;
           if (statusRequests === 2) return data.statusWithoutPostgres;
           if (statusRequests === 3 && data.detailStatus === "error") throw new Error("Status unavailable");
         }
@@ -121,6 +122,7 @@ function dataFor(scenario = {}) {
     listings: fx.listings,
     telemetry: fx.telemetry(!scenario.firstRun),
     slowStatus: Boolean(scenario.slowStatus),
+    firstStatusError: Boolean(scenario.firstStatusError),
     slowTokens: Boolean(scenario.slowTokens)
   };
 }
@@ -130,6 +132,7 @@ const tab = (route, label) => async (page) => { await nav(route)(page); await pa
 const openPostgres = (page) => page.getByRole("button", { name: /^postgres,/ }).click();
 const missingServer = (page) => page.getByText("This server no longer exists");
 const loadError = (page) => page.getByRole("alert").filter({ hasText: "Couldn't load your servers" });
+const installedClients = (page) => page.getByRole("list", { name: "Installed apps" });
 
 async function refreshServerStatus(page) {
   // Advance past the renderer's focus refresh throttle without a real wait.
@@ -171,6 +174,29 @@ const SCREENS = [
   { name: "add-server-details", run: async (page) => { await page.getByRole("button", { name: "Add server" }).first().click(); await page.getByRole("textbox", { name: "URL or command" }).fill("claude mcp add --transport http notion https://mcp.notion.com/mcp"); await page.getByRole("button", { name: "Continue" }).click(); } },
   { name: "sign-in", run: async (page) => page.getByRole("button", { name: "Sign in", exact: true }).first().click() },
   { name: "clients", run: nav("Clients") },
+  {
+    name: "clients-status-loading",
+    scenario: { slowStatus: true },
+    run: async (page) => {
+      await nav("Clients")(page);
+      await expect(installedClients(page).getByText(/^Loading server count…/).first()).toBeVisible();
+      await expect(installedClients(page).getByText(/^No servers yet/)).toHaveCount(0);
+    }
+  },
+  {
+    name: "clients-status-error",
+    scenario: { firstStatusError: true },
+    run: async (page) => {
+      await nav("Clients")(page);
+      await expect(installedClients(page).getByText(/^Server count unavailable/).first()).toBeVisible();
+      await expect(installedClients(page).getByText(/^No servers yet/)).toHaveCount(0);
+    },
+    after: async (page) => {
+      await page.getByRole("button", { name: "Sync now" }).click();
+      await expect(installedClients(page).getByText(/^\d+ servers? · /).first()).toBeVisible();
+      await expect(installedClients(page).getByText(/^Server count unavailable/)).toHaveCount(0);
+    }
+  },
   { name: "clients-adoption", run: async (page) => { await nav("Clients")(page); await page.getByRole("button", { name: "Find existing setups" }).click(); } },
   { name: "addons-installed", run: nav("Add-ons") },
   { name: "addons-plugin-detail", run: async (page) => { await nav("Add-ons")(page); await page.getByRole("button", { name: "playwright details" }).click(); } },

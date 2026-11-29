@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
+import { invalidate } from "../../src/renderer/lib/query";
 import { ClientsView } from "../../src/renderer/views/clients/ClientsView";
 import { installApi, renderWithProviders, server, statusReport, type TestApi } from "./helpers";
 
@@ -37,6 +39,26 @@ describe("ClientsView", () => {
     expect(within(installed).getByText("mcp.json is not valid JSON")).toBeInTheDocument();
     expect(within(installed).getByText("Needs Restart")).toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "Apps not installed" })).getByText("Not installed")).toBeInTheDocument();
+  });
+
+  it("keeps client details visible while waiting for the first server count", async () => {
+    const status = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.status.get.mockReturnValue(status.promise);
+    renderWithProviders(<ClientsView />);
+
+    expect(await screen.findByText(/^Loading server count… · synced .* · .*\.claude\.json$/)).toBeInTheDocument();
+    expect(screen.queryByText(/No servers yet/)).not.toBeInTheDocument();
+
+    status.resolve(statusReport());
+    expect(await screen.findByText(/^No servers yet · synced .* · .*\.claude\.json$/)).toBeInTheDocument();
+  });
+
+  it("shows unavailable counts after the first status read fails", async () => {
+    api.status.get.mockRejectedValue(new Error("Status unavailable"));
+    renderWithProviders(<ClientsView />);
+
+    expect(await screen.findByText(/^Server count unavailable · synced .* · .*\.claude\.json$/)).toBeInTheDocument();
+    expect(screen.queryByText(/No servers yet|Loading server count/)).not.toBeInTheDocument();
   });
 
   it("syncs every app on demand", async () => {
@@ -122,6 +144,23 @@ describe("ClientsView", () => {
     const missingRow = within(missing).getByText("Claude Code · web").closest("li") as HTMLElement;
     expect(within(missingRow).getByText("Not installed")).toBeInTheDocument();
     expect(within(missingRow).queryByRole("combobox")).not.toBeInTheDocument();
+
+    const refresh = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.status.get.mockReturnValueOnce(refresh.promise);
+    let refreshing: Promise<unknown[]>;
+    act(() => { refreshing = invalidate(STATUS_KEY); });
+    expect(api.status.get).toHaveBeenCalledTimes(2);
+    expect(within(globalRow).getByText(/^2 servers · /)).toBeInTheDocument();
+    expect(within(projectRow).getByText(/^1 server · /)).toBeInTheDocument();
+    expect(within(otherProjectRow).getByText(/^No servers yet · /)).toBeInTheDocument();
+
+    await act(async () => {
+      refresh.reject(new Error("Status unavailable"));
+      await refreshing;
+    });
+    expect(within(globalRow).getByText(/^2 servers · /)).toBeInTheDocument();
+    expect(within(projectRow).getByText(/^1 server · /)).toBeInTheDocument();
+    expect(within(otherProjectRow).getByText(/^No servers yet · /)).toBeInTheDocument();
   });
 
   it("falls back to the status report when the background service is down", async () => {

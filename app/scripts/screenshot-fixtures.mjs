@@ -72,7 +72,7 @@ const HARNESS_LABELS = { claude: "Claude Code", "claude-desktop": "Claude Deskto
 
 export function managementSnapshot({ empty = false } = {}) {
   const harnesses = CLIENT_IDS.map((id) => ({
-    id: `${id}:global`,
+    id,
     harness: id,
     label: HARNESS_LABELS[id],
     scope: "global",

@@ -26,14 +26,14 @@ export interface ClientEntry {
   mode?: SyncMode;
   lastSyncAt?: string;
   configPath?: string;
-  serverCount: number;
+  serverCount?: number;
   harnessId?: string;
 }
 
 type ClientConfig = { status?: string; message?: string; lastSyncAt?: string; configPath?: string } | undefined;
 
-function serverCountFor(report: StatusReport | undefined, clientId: string): number {
-  return (report?.servers ?? []).filter((server) => server.clients.some((client) => client.clientId === clientId && client.managed)).length;
+function serverCountFor(report: StatusReport, clientId: string): number {
+  return report.servers.filter((server) => server.clients.some((client) => client.clientId === clientId && client.managed)).length;
 }
 
 /** Preferred source: harness installations from the management service. */
@@ -59,7 +59,7 @@ export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: 
       lastSyncAt: watching && sync?.status !== "SYNCED" ? undefined : sync?.lastSyncAt,
       configPath: harness.configPath ?? undefined,
       // Status report client ids are installation ids (`installationAdapters`), not harness ids.
-      serverCount: serverCountFor(report, harness.id)
+      serverCount: report ? serverCountFor(report, harness.id) : undefined
     };
   });
 }
@@ -124,6 +124,7 @@ export function ClientsView() {
 
   const nothingYet = !snapshot.data && !status.data;
   const failed = nothingYet && Boolean(snapshot.error) && Boolean(status.error);
+  const countUnavailable = status.error != null && !status.fetching;
 
   return (
     <>
@@ -162,7 +163,7 @@ export function ClientsView() {
               <Section title="On this computer" description="mcpx writes your servers and skills into these apps." variant="plain">
                 {installed.length > 0 ? (
                   <List label="Installed apps">
-                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} onScan={() => void scan.run(entry.harnessId ? [entry.harnessId] : undefined)} />)}
+                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} countUnavailable={countUnavailable} onScan={() => void scan.run(entry.harnessId ? [entry.harnessId] : undefined)} />)}
                   </List>
                 ) : (
                   <p className="text-muted">No supported apps found yet. Install one, then choose Sync now.</p>
@@ -183,7 +184,7 @@ export function ClientsView() {
   );
 }
 
-function ClientRow({ entry, onScan }: { entry: ClientEntry; onScan?: () => void }) {
+function ClientRow({ entry, countUnavailable, onScan }: { entry: ClientEntry; countUnavailable?: boolean; onScan?: () => void }) {
   const toast = useToast();
   const synced = relativeTime(entry.lastSyncAt);
   const setMode = useMutation(async (mode: SyncMode) => {
@@ -195,8 +196,11 @@ function ClientRow({ entry, onScan }: { entry: ClientEntry; onScan?: () => void 
 
   const location = entry.projectPath ? tildify(entry.projectPath) : entry.configPath ? tildify(entry.configPath) : null;
   const syncLabel = entry.mode === "observe" ? "previously synced" : "synced";
+  const countLabel = entry.serverCount === undefined
+    ? (countUnavailable ? "Server count unavailable" : "Loading server count…")
+    : (entry.serverCount === 0 ? "No servers yet" : plural(entry.serverCount, "server"));
   const subtitle = entry.detected
-    ? [entry.serverCount > 0 ? plural(entry.serverCount, "server") : "No servers yet", synced ? `${syncLabel} ${synced}` : null, location].filter(Boolean).join(" · ")
+    ? [countLabel, synced ? `${syncLabel} ${synced}` : null, location].filter(Boolean).join(" · ")
     : entry.state.detail;
 
   return (
