@@ -8,24 +8,23 @@
   <b>mcpx</b> is a local MCP gateway. Install upstream MCP servers once, authorize them once, and expose them to multiple AI clients — all managed from a native desktop app (macOS + Linux + Windows) or CLI.
 </p>
 
-![Dashboard](docs/images/mcpx-dashboard.png)
+![Desktop dashboard showing Servers](app/docs/screenshots/servers--mac-light.png)
 
 ## Platforms
 
 - **macOS** — Desktop app (menubar tray) + CLI
-- **Linux** — Desktop app (system tray) + CLI
+- **Linux** — Desktop app (system tray where supported) + CLI
 - **Windows** — Desktop app (system tray) + CLI
 - **CLI only**: Any platform with Node.js >= 20 or Bun >= 1.4.0
 
 ## Desktop App
 
-The mcpx desktop app is the easiest way to manage your MCP servers. It runs in your system tray with a full dashboard for server discovery, configuration, and monitoring.
+The mcpx desktop app provides a dashboard for configuring and monitoring MCP servers and managing add-ons.
 
-- **Tray** — Gateway status, a quick server list, and one-click dashboard access
-- **Dashboard** — Start/stop the gateway daemon, view connected servers, and add new ones with a paste-and-go command input
-- **Browse Registry** — Discover and one-click install servers from the official MCP Registry
+- **Tray** — Gateway status and dashboard access on supported desktops
+- **Servers** — View configured servers and their connection status, or choose **Add server** to set up an MCP server
+- **Add-ons** — Browse marketplace plugins in **Discover**, manage installed plugins in **Installed**, manage shared skills in **Skills**, and manage catalogs in **Sources**
 - **Projects** — Organize servers into project-specific groups
-- **Skills** — Create and manage shared MCP skill definitions
 - **Settings** — Configure auto-start, launch-at-login, auto-updates, and whether secrets use the OS keychain
 - **Privacy & diagnostics** — Independently control anonymous usage analytics
   and crash diagnostics, reset the random installation ID, and review the
@@ -86,46 +85,55 @@ This produces an NSIS installer and portable `.exe` in `app/dist/`. Build `cli/d
 
 ### Quick Tour
 
-**Tray & popover** — On macOS the tray icon is green while the gateway is running and red while it is stopped. Linux and Windows use one tray icon; the tooltip says whether the gateway is running. Click the icon to open a quick-status popover:
+On **macOS and Windows**, click the tray icon to open the quick-status popover.
+Both platforms use separate tray icons for the running and stopped gateway
+states.
 
-![Popover](docs/images/mcpx-popover.png)
+![Quick-status popover on macOS](app/docs/screenshots/popover--mac-light.png)
 
-- **Start / Stop** the gateway daemon
-- See active server count at a glance
-- **Add Your First Server** — Paste any `mcpx add` command directly into the popover
-- **Open Dashboard** — Jump to the full management window
+- Use the power button labeled **Start gateway** or **Stop gateway**
+- See server status at a glance
+- **Add server** opens the server setup dialog in the dashboard
+- **Open mcpx** opens the dashboard
 
-**My Servers tab** — The main view for managing your MCP servers:
+On **Linux**, use the tray menu to see gateway status, choose **Start Gateway**
+or **Stop Gateway**, or select **Open mcpx** to open the dashboard. Linux uses
+one tray icon for both gateway states. If your desktop has no StatusNotifier or
+AppIndicator host, mcpx opens as a regular windowed app.
 
-![Servers](docs/images/mcpx-servers.png)
+**Servers** lists configured MCP servers and their connection status. The sidebar footer has the gateway **Start** and **Stop** controls.
 
-- See all configured upstream servers and their connection status
-- Start/stop the gateway daemon
-- Add servers by pasting an `mcpx add` command (e.g. `mcpx add vercel https://mcp.vercel.com/mcp`)
+To add an individual MCP server, select **Servers** in the sidebar and choose
+**Add server**. Paste a server URL, a local launch command, or a supported add
+command such as `mcpx add vercel https://mcp.vercel.com/mcp`. Select **Continue**,
+check the details, and choose **Add server** to save. For manual setup, choose
+**Remote URL** or **Local command** in the dialog.
 
-**Browse Registry tab** — Discover and install MCP servers from the official registry:
+![Add a server dialog](app/docs/screenshots/add-server--mac-light.png)
 
-![Browse](docs/images/mcpx-browse.png)
+To browse plugins, select **Add-ons** in the sidebar and open **Discover**.
+Search the configured marketplace catalogs and open a plugin to inspect its
+contents. A plugin can include Agent Skills, MCP servers, or both. Use
+**Sources** to manage the catalogs that feed **Discover**.
 
-- Browse curated MCP servers
-- One-click install
+![Plugin listings in Add-ons → Discover](app/docs/screenshots/addons-discover--mac-light.png)
 
-**Projects tab** — Organize servers into project groups:
+**Projects** lets you choose which servers and add-ons are active in a project folder.
 
-![Projects](docs/images/mcpx-projects.png)
+![Projects](app/docs/screenshots/projects--mac-light.png)
 
-**Skills tab** — Manage shared skill definitions:
+**Add-ons → Skills** lets you create and manage shared skills.
 
-![Skills](docs/images/mcpx-skills.png)
+![Shared skills in Add-ons → Skills](app/docs/screenshots/addons-skills--mac-light.png)
 
 Skills are stored as complete Agent Skill directories (`SKILL.md`, optional
 `scripts/`, `references/`, and `assets/`). Clients receive complete directory projections, linked to the managed source when
 supported. Installed skills are immutable until copied with `mcpx skill
 customize`.
 
-**Settings tab** — App configuration:
+**Settings** contains app preferences.
 
-![Settings](docs/images/mcpx-settings.png)
+![Settings](app/docs/screenshots/settings--mac-light.png)
 
 ---
 
@@ -336,7 +344,9 @@ See [standards and migration](docs/standards.md) for compatibility details.
 
 ### Plugin marketplaces and management
 
-The Library includes Discover, Installed, Marketplaces, and Shared Skills views.
+In the desktop app, **Add-ons** opens to **Installed**. Use **Discover** to
+browse marketplace plugins, **Skills** to manage shared skills, and **Sources**
+to manage marketplace catalogs.
 Claude official (`anthropics/claude-plugins-official`), Codex official (`openai/plugins`),
 and Cursor official (`cursor/plugins`) are configured by default. Add custom catalogs
 from a local directory or JSON file, Git repository, GitHub shorthand, or hosted JSON URL.

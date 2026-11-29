@@ -19,7 +19,8 @@ Agent Skills specification. Unknown frontmatter fields are preserved. YAML field
 order, quoted strings, multiline descriptions, and CRLF are accepted.
 
 `mcpx skill install <source> --skill <name>` installs a local directory or a skill
-from a Git repository. The desktop Library provides the same source installer.
+from a Git repository. In the desktop app, open **Add-ons → Skills** and choose
+**Install…** to install from a source.
 Customization copies supporting files and updates the frontmatter name when renamed.
 Skills are projected as directories, including in clients that previously received
 flat Markdown files. No vendor instruction or permission format is generated.
@@ -66,10 +67,11 @@ supported as distribution metadata. The three official defaults are:
 
 Add catalogs from GitHub shorthand (including `owner/repo@ref`), Git URLs, local
 directories or JSON files, or hosted JSON catalogs with Git-backed plugin sources.
-The CLI accepts `--manifest` for a custom catalog path; the Library has an optional
-manifest-path field. Referenced local plugin paths must stay inside the catalog
-snapshot, including through symlinks. A catalog's unavailable or invalid entries
-do not prevent other valid entries from appearing.
+The CLI accepts `--manifest` for a custom catalog path. In **Add-ons → Sources**,
+use **Catalog path (optional)** when adding a source. Referenced local plugin
+paths must stay inside the catalog snapshot, including through symlinks. A
+catalog's unavailable or invalid entries do not prevent other valid entries
+from appearing.
 
 Only Agent Skills and MCP servers are installed. Vendor hooks, slash commands,
 subagents, rules, connector declarations, and other nonportable components are
@@ -78,11 +80,11 @@ the gateway support described above. A catalog compatibility badge describes
 supported package content, not a successful connection to an arbitrary upstream.
 The upstream must implement the configured MCP protocol revision.
 
-The Library and CLI provide install, uninstall, enable/disable, updates, pinning,
-rollback, custom marketplace removal, and optional automatic updates. Plugin skills
-use `<plugin-name>/<skill-name>/SKILL.md` so identically named skills can coexist
-without changing their declared names. Supporting files and locally edited
-projections are preserved. Installed MCP definitions use the normal gateway,
+The desktop **Add-ons** view and CLI provide install, uninstall, enable/disable,
+updates, pinning, rollback, custom marketplace removal, and optional automatic
+updates. Plugin skills use `<plugin-name>/<skill-name>/SKILL.md` so identically
+named skills can coexist without changing their declared names. Supporting files
+and locally edited projections are preserved. Installed MCP definitions use the normal gateway,
 credential, and consumer-scope mechanisms.
 
 New marketplaces default to manual updates. Refreshing a marketplace updates its
