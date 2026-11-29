@@ -10,34 +10,40 @@ import { probeLinuxTrayHost } from "../src/main/platform/linux-tray";
 test.describe("lifecycle", () => {
   test("closing the dashboard follows the tray availability and activate reopens it", async () => {
     test.setTimeout(60000);
-    await withDashboard(async ({ app }) => {
-      const pid = app.process().pid;
+    await withDashboard(async ({ app, child }) => {
+      const pid = child.pid;
       const trayAvailable = process.platform !== "linux" || await probeLinuxTrayHost();
+      const dashboards = () => app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .filter((win) => !win.webContents.getURL().includes("#popover"))
+          .map((win) => ({ id: win.id, dashboard: win.webContents.getURL().includes("#dashboard"), visible: win.isVisible() }))
+      );
       // Renderer visibility does not mean the native window has reached ready-to-show.
-      await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes("#dashboard") && win.isVisible())
-      )).toBe(true);
-      await app.evaluate(({ BrowserWindow }) => {
-        const dashboard = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("#dashboard"));
+      // Exactly one native dashboard may exist: a second one is a real duplicate.
+      await expect.poll(dashboards).toEqual([{ id: expect.any(Number), dashboard: true, visible: true }]);
+      const [{ id }] = await dashboards();
+      await app.evaluate(({ BrowserWindow }, dashboardId) => {
+        const dashboard = BrowserWindow.fromId(dashboardId);
         if (!dashboard) throw new Error("Dashboard window was not found");
-        dashboard.close();
-      }).catch((error) => {
-        // Closing the last window without a Linux tray can terminate Electron
-        // before the evaluate response reaches Playwright.
-        if (trayAvailable) throw error;
-      });
+        // Close on the next main-loop turn so this evaluate is acknowledged
+        // before a tray-less close quits Electron.
+        setImmediate(() => dashboard.close());
+      }, id);
       if (!trayAvailable) {
-        await expect.poll(() => app.process().exitCode, { timeout: 15000 }).not.toBeNull();
+        await expect.poll(() => child.exitCode !== null || child.signalCode !== null, { timeout: 15000 }).toBe(true);
+        expect({ exitCode: child.exitCode, signalCode: child.signalCode }).toEqual({ exitCode: 0, signalCode: null });
         return;
       }
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.isVisible()).length)).toBe(0);
-      expect(app.process().exitCode).toBeNull();
-      expect(app.process().pid).toBe(pid);
+      expect(child.exitCode).toBeNull();
+      expect(child.pid).toBe(pid);
 
       await app.evaluate(({ app }) => { app.emit("activate"); });
       const reopened = await openDashboardWindow(app);
       await expect(reopened.getByRole("navigation", { name: "Main" })).toBeVisible();
-      expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible()))).toBe(true);
+      await expect.poll(dashboards).toEqual([{ id, dashboard: true, visible: true }]);
+      expect(child.exitCode).toBeNull();
+      expect(child.pid).toBe(pid);
     });
   });
 

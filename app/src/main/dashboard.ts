@@ -14,6 +14,13 @@ import { resourcePath } from "./platform/resources";
 import { toDesktopPlatform, type DashboardRoute } from "./platform/types";
 import { dashboardWindowOptions, titleBarOverlayFor, windowBackgroundColor } from "./platform/window-options";
 
+let opening = false;
+
+/** True while openDashboard() is constructing a window it has not registered yet. */
+export function isDashboardOpening(): boolean {
+  return opening;
+}
+
 export function openDashboard(): BrowserWindow {
   hidePopover();
 
@@ -23,6 +30,15 @@ export function openDashboard(): BrowserWindow {
     return existing;
   }
 
+  opening = true;
+  try {
+    return createDashboard();
+  } finally {
+    opening = false;
+  }
+}
+
+function createDashboard(): BrowserWindow {
   const platform = toDesktopPlatform();
   const dashboard = new BrowserWindow(
     dashboardWindowOptions(platform, {

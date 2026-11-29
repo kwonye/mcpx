@@ -110,8 +110,7 @@ export function cleanupSandbox(sandbox: Sandbox): void {
  * survives either way (by design) and is cleaned up separately via
  * cleanupSandbox()/killSandboxDaemon().
  */
-export async function closeApp(app: ElectronApplication): Promise<void> {
-  const proc = app.process();
+export async function closeApp(app: ElectronApplication, proc = app.process()): Promise<void> {
   await Promise.race([
     app.close().catch(() => {}),
     new Promise<void>((resolve) => setTimeout(resolve, 6000))
@@ -205,6 +204,8 @@ export async function openPopoverWindow(app: ElectronApplication): Promise<Page>
 
 export interface AppContext {
   app: ElectronApplication;
+  /** The app's OS process, captured at launch: app.process() is unavailable once the app has exited. */
+  child: ReturnType<ElectronApplication["process"]>;
   window: Page;
   sandbox: Sandbox;
 }
@@ -218,16 +219,18 @@ export async function withDashboard(body: (context: AppContext) => Promise<void>
   const sandbox = createSandbox(options);
   const executablePath = process.env.MCPX_E2E_EXECUTABLE;
   let app: ElectronApplication | undefined;
+  let child: AppContext["child"] | undefined;
   try {
     app = await electron.launch({
       ...(executablePath ? { executablePath } : {}),
       args: [...sandbox.launchArgs, ...(executablePath ? [] : [mainPath])],
       env: sandbox.env
     });
+    child = app.process();
     const window = await openDashboardWindow(app);
-    await body({ app, window, sandbox });
+    await body({ app, child, window, sandbox });
   } finally {
-    if (app) await closeApp(app);
+    if (app) await closeApp(app, child);
     cleanupSandbox(sandbox);
   }
 }

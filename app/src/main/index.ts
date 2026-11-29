@@ -2,7 +2,7 @@ import { app, dialog, Menu } from "electron";
 import { loadConfig } from "@mcpx/core";
 import { createTray, setStartDaemonHandler, setStopDaemonHandler } from "./tray";
 import { buildApplicationMenu } from "./menu";
-import { openDashboard } from "./dashboard";
+import { isDashboardOpening, openDashboard } from "./dashboard";
 import { registerIpcHandlers } from "./ipc-handlers";
 import { hidePopover, showPopover } from "./popover";
 import { loadDesktopSettings } from "./settings-store";
@@ -68,6 +68,7 @@ function readOptional<T>(read: () => T): T | undefined {
 export function registerLifecycleHandlers(deps: {
   app: Pick<typeof import("electron").app, "on" | "quit">;
   openDashboard: () => void;
+  isDashboardOpening: () => boolean;
   isTrayAvailable: () => boolean;
   markQuitting: () => void;
 }): void {
@@ -82,6 +83,11 @@ export function registerLifecycleHandlers(deps: {
   });
 
   deps.app.on("activate", () => {
+    // Activation can re-enter while the dashboard window is still being
+    // constructed; that open reveals it, so a second one would be a duplicate.
+    if (deps.isDashboardOpening()) {
+      return;
+    }
     deps.openDashboard();
   });
 }
@@ -229,7 +235,7 @@ async function startMainProcessImpl(): Promise<void> {
     void stopGateway();
   });
 
-  registerLifecycleHandlers({ app, openDashboard, isTrayAvailable, markQuitting });
+  registerLifecycleHandlers({ app, openDashboard, isDashboardOpening, isTrayAvailable, markQuitting });
 
   const hiddenLaunch = wasOpenedAtLogin();
   if (shouldOpenDashboardAtLaunch({ hiddenLaunch, trayAvailable: tray !== null })) {

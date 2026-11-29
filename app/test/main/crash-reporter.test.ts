@@ -68,6 +68,7 @@ describe("crashReporter initialization", () => {
 
     vi.doMock("../../src/main/dashboard", () => ({
       openDashboard: vi.fn(),
+      isDashboardOpening: vi.fn(() => false),
     }));
 
     vi.doMock("../../src/main/app-control", () => ({

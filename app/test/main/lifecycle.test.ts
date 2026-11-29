@@ -43,6 +43,7 @@ function registerHandlers(trayAvailable: boolean) {
   registerLifecycleHandlers({
     app: mockApp as never,
     openDashboard,
+    isDashboardOpening: () => false,
     isTrayAvailable: () => trayAvailable,
     markQuitting,
   });
