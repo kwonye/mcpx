@@ -19,7 +19,7 @@ interface ServerDetailProps {
 }
 
 export function ServerDetail({ server, projects, loading, loadError, onEdit, onRemove }: ServerDetailProps) {
-  const { openServer, request } = useNavigation();
+  const { go, openServer, request } = useNavigation();
   const toggle = useServerToggle(server?.name ?? "");
 
   if (!server) {
@@ -64,6 +64,7 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
       />
       <PageBody>
         <div className="view-stack">
+          {loadError}
           {toggle.error && <InlineAlert tone="danger" onDismiss={toggle.reset}>{toggle.error}</InlineAlert>}
           {server.enabled && server.state.detail && (server.state.kind === "needs-sign-in" || server.state.kind === "error" || server.state.kind === "gateway-stopped") && (
             <InlineAlert
@@ -79,15 +80,27 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
             <dl className="detail-grid">
               <dt>Type</dt>
               <dd>{transportLabel(server.transport)}</dd>
-              {spec?.transport === "http" ? (
+              {isHttp ? (
                 <>
                   <dt>URL</dt>
-                  <dd className="mono">{spec.url}</dd>
+                  <dd className="mono">{spec?.transport === "http" ? spec.url : server.target}</dd>
                 </>
               ) : (
                 <>
                   <dt>Command</dt>
-                  <dd className="mono">{spec?.transport === "stdio" ? [spec.command, ...(spec.args ?? [])].join(" ") : server.target}</dd>
+                  <dd className="mono">{spec?.transport === "stdio" ? spec.command : server.target}</dd>
+                  {spec?.transport === "stdio" && (
+                    <>
+                      <dt>Arguments</dt>
+                      <dd>
+                        {spec.args?.length ? (
+                          <ol className="mono" role="list">
+                            {spec.args.map((arg, index) => <li key={index}>{JSON.stringify(arg)}</li>)}
+                          </ol>
+                        ) : <span className="text-muted">No arguments</span>}
+                      </dd>
+                    </>
+                  )}
                   {spec?.transport === "stdio" && spec.cwd && (
                     <>
                       <dt>Working folder</dt>
@@ -130,7 +143,11 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
             )}
           </Section>
 
-          <Section title="Used by" description="Apps that mcpx has connected to this server.">
+          <Section
+            title="Used by"
+            description="Apps that mcpx has connected to this server."
+            actions={server.enabled && apps.length === 0 ? <Button size="sm" onClick={() => go("clients")}>Open Clients</Button> : undefined}
+          >
             <div className="section-text">
               {apps.length > 0 ? (
                 <div className="chip-list">{apps.map((app) => <Badge key={app.id}>{app.label}</Badge>)}</div>

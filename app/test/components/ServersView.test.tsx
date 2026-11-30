@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Dashboard } from "../../src/renderer/App";
 import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
 import { invalidate } from "../../src/renderer/lib/query";
 import { useNavigation } from "../../src/renderer/shell/navigation";
@@ -234,17 +235,37 @@ describe("ServersView", () => {
     expect(api.status.get).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps cached details through a refresh failure and reports missing after successful absence", async () => {
+  it("SRV-03 marks cached details stale, retries the status read, and reports missing after successful absence", async () => {
     renderServers();
     fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    await screen.findByText("Connected");
 
     let rejectRefresh!: (error: Error) => void;
     api.status.get.mockReturnValueOnce(new Promise((_, reject) => { rejectRefresh = reject; }));
     act(() => { void invalidate(STATUS_KEY); });
     expect(screen.getByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
-    await act(async () => { rejectRefresh(new Error("Status unavailable")); });
+    const diagnosticMarker = "inert-detail-refresh-marker";
+    await act(async () => { rejectRefresh(new Error(diagnosticMarker)); });
+
+    const warning = screen.getByText("Showing the last loaded server details.").closest('[role="status"]')!;
+    expect(warning).toHaveTextContent("Couldn't refresh this server");
     expect(screen.getByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
-    expect(screen.queryByText("Status unavailable")).not.toBeInTheDocument();
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText(diagnosticMarker, { exact: false })).not.toBeInTheDocument();
+
+    let resolveRetry!: (value: ReturnType<typeof statusReport>) => void;
+    api.status.get.mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve; }));
+    fireEvent.click(within(warning).getByRole("button", { name: "Try again" }));
+    expect(warning).toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(3);
+    expect(api.status.tokenCounts).toHaveBeenCalledTimes(1);
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    expect(api.servers.setEnabled).not.toHaveBeenCalled();
+
+    await act(async () => { resolveRetry(statusReport({ servers: [server("github", { enabled: false })] })); });
+    expect(warning).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "github enabled" })).not.toBeChecked();
 
     api.status.get.mockResolvedValueOnce(statusReport());
     await act(async () => { await invalidate(STATUS_KEY); });
@@ -252,6 +273,58 @@ describe("ServersView", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Back to servers" })[0]);
     expect(screen.getByRole("heading", { name: "Servers", level: 1 })).toBeInTheDocument();
+  });
+
+  it.each([
+    { args: ["two words"], displayed: ['"two words"'] },
+    { args: ["two", "words"], displayed: ['"two"', '"words"'] },
+    { args: [""], displayed: ['""'] },
+    { args: ["line\nbreak", '"quoted"', "\\"], displayed: ['"line\\nbreak"', '"\\"quoted\\""', '"\\\\"'] },
+    { args: [], displayed: [] }
+  ])("SRV-05 shows argument boundaries for $args", async ({ args, displayed }) => {
+    api.status.get.mockResolvedValue(statusReport({
+      servers: [server("github", { spec: { transport: "stdio", command: "fixture", args, cwd: "/fixture" } })]
+    }));
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    expect(connection.getByText("Command").nextElementSibling).toHaveTextContent(/^fixture$/);
+    const argumentDetails = within(connection.getByText("Arguments").nextElementSibling as HTMLElement);
+    expect(argumentDetails.queryAllByRole("listitem").map((item) => item.textContent)).toEqual(displayed);
+    if (args.length === 0) expect(argumentDetails.getByText("No arguments")).toBeInTheDocument();
+    expect(connection.getByText("/fixture")).toBeInTheDocument();
+    expect(connection.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { transport: "http", label: "URL", otherLabel: "Command", target: "https://fixture.invalid/mcp" },
+    { transport: "stdio", label: "Command", otherLabel: "URL", target: "fixture --summary" }
+  ])("SRV-11 labels the summary-only $transport target as $label", async ({ transport, label, otherLabel, target }) => {
+    api.status.get.mockResolvedValue(statusReport({
+      servers: [server("github", { transport, target, spec: undefined })]
+    }));
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    expect(connection.getByText(label).nextElementSibling).toHaveTextContent(target);
+    expect(connection.queryByText(otherLabel)).not.toBeInTheDocument();
+    expect(connection.queryByText("Arguments")).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])("SRV-06 offers Clients navigation in the empty Used by section when enabled is %s", async (enabled) => {
+    api.status.get.mockResolvedValue(statusReport({ servers: [server("github", { enabled, clients: [] })] }));
+    renderWithProviders(<Dashboard />);
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const usedBy = within(screen.getByRole("region", { name: "Used by" }));
+    if (enabled) {
+      fireEvent.click(usedBy.getByRole("button", { name: "Open Clients" }));
+      expect(await screen.findByRole("heading", { name: "Clients", level: 1 })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "github", level: 1 })).not.toBeInTheDocument();
+      expect(api.status.syncAll).not.toHaveBeenCalled();
+    } else {
+      expect(usedBy.getByText("Turn the server on to make it available to your apps.")).toBeInTheDocument();
+      expect(usedBy.queryByRole("button", { name: "Open Clients" })).not.toBeInTheDocument();
+    }
   });
 
   it("labels project-scoped apps and keeps stable chips across alias changes and duplicate-label reordering", async () => {
@@ -272,6 +345,7 @@ describe("ServersView", () => {
     renderServers();
     fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
     const usedBy = within(screen.getByRole("region", { name: "Used by" }));
+    expect(usedBy.queryByRole("button", { name: "Open Clients" })).not.toBeInTheDocument();
     expect(usedBy.getByText("Claude Code")).toBeInTheDocument();
     const originalAliasChip = usedBy.getByText("Claude Code · Alpha Site");
     const [firstFolderChip, secondFolderChip] = usedBy.getAllByText("Cursor · shared");

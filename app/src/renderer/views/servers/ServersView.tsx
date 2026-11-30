@@ -34,6 +34,7 @@ export function ServersView() {
   const visible = needle ? sorted.filter((server) => server.name.toLowerCase().includes(needle)) : sorted;
   const names = servers.map((server) => server.name);
   const editingServer = editing ? servers.find((server) => server.name === editing) ?? null : null;
+  const selectedServer = serverName ? servers.find((server) => server.name === serverName) : undefined;
 
   async function remove(server: ServerView) {
     await api().servers.remove(server.name);
@@ -59,14 +60,16 @@ export function ServersView() {
     </>
   );
 
-  const staleInventory = !serverName && status.data !== undefined && status.error != null;
+  const staleInventory = !serverName && status.data !== undefined;
   const loadError = status.error != null ? (
     <InlineAlert
-      tone={staleInventory ? "warning" : "danger"}
-      title={staleInventory ? "Couldn't refresh your servers" : "Couldn't load your servers"}
+      tone={selectedServer || staleInventory ? "warning" : "danger"}
+      title={selectedServer ? "Couldn't refresh this server" : staleInventory ? "Couldn't refresh your servers" : "Couldn't load your servers"}
       action={<Button size="sm" icon={RotateCw} onClick={() => void status.refetch()}>Try again</Button>}
     >
-      {staleInventory
+      {selectedServer
+        ? "Showing the last loaded server details."
+        : staleInventory
         ? (servers.length > 0 ? "Showing the last loaded inventory." : "The last loaded inventory was empty.")
         : errorMessage(status.error)}
     </InlineAlert>
@@ -76,7 +79,7 @@ export function ServersView() {
     return (
       <>
         <ServerDetail
-          server={servers.find((server) => server.name === serverName)}
+          server={selectedServer}
           projects={status.data?.projects}
           loading={status.loading || status.fetching}
           loadError={loadError}

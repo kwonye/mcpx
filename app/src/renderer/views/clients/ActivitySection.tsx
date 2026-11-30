@@ -37,7 +37,7 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
   const undoingTime = relativeTime(undoing?.startedAt);
   const sorted = [...operations].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   const collapsed = sorted.filter((operation, index) =>
-    index < VISIBLE || (operation.phase === "recovery-required" && canRollback(operation))
+    index < VISIBLE || operation.phase === "applying" || (operation.phase === "recovery-required" && canRollback(operation))
   );
   const shown = showAll ? sorted : collapsed;
 

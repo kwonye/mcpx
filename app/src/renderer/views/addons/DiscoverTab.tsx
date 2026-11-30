@@ -17,6 +17,18 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
   const [category, setCategory] = useState("");
   const [selected, setSelected] = useState<MarketplaceListing | null>(null);
 
+  const shouldResetSource = source !== "" && sources.data !== undefined && !sources.fetching && sources.error === undefined
+    && !sourceList.some((item) => item.name === source);
+  const effectiveSource = shouldResetSource ? "" : source;
+  useEffect(() => {
+    if (shouldResetSource) setSource("");
+  }, [shouldResetSource]);
+
+  const sourceLabels = new Map(sourceList.map(({ name, displayName }) => {
+    const ambiguous = sourceList.some((item) => item.name !== name && item.displayName === displayName);
+    return [name, { ambiguous, label: ambiguous ? `${displayName} (${name})` : displayName }];
+  }));
+
   const all = listings.data ?? [];
   const categories = useMemo(() => [...new Set(all.map((entry) => entry.category).filter((value): value is string => Boolean(value)))].sort(), [all]);
   const effectiveCategory = categories.includes(category) ? category : "";
@@ -29,34 +41,33 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return all.filter((entry) => {
-      if (source && entry.marketplace !== source) return false;
+      if (effectiveSource && entry.marketplace !== effectiveSource) return false;
       if (effectiveCategory && entry.category !== effectiveCategory) return false;
       if (!needle) return true;
       return [entry.name, entry.displayName, entry.description, entry.category, ...entry.tags].some((value) => value?.toLowerCase().includes(needle));
     });
-  }, [all, query, source, effectiveCategory]);
+  }, [all, query, effectiveSource, effectiveCategory]);
   const refreshAll = useMutation(async () => {
     const results = await Promise.allSettled(sourceList.map((item) => api().marketplaces.refresh(item.name)));
     await refreshAddons();
     const errors = results.flatMap((result, index) => {
       const messages = result.status === "rejected" ? [errorMessage(result.reason)] : result.value.errors;
       if (messages.length === 0) return [];
-      const { name, displayName } = sourceList[index];
-      const sharedDisplayName = sourceList.some((item) => item.name !== name && item.displayName === displayName);
-      const label = sharedDisplayName ? `${displayName} (${name})` : displayName;
+      const name = sourceList[index].name;
+      const label = sourceLabels.get(name)?.label ?? name;
       return [`${label}: ${messages.join("; ")}`];
     });
     if (errors.length > 0) throw new Error(errors.join("; "));
   });
-  const sourceName = (name: string) => sources.data?.find((item) => item.name === name)?.displayName ?? name;
+  const refreshing = refreshAll.pending || listings.fetching;
 
   return (
     <div className="view-stack">
       <div className="toolbar">
         <Input label="Search plugins" hideLabel type="search" placeholder="Search plugins" value={query} onChange={(event) => setQuery(event.target.value)} leading={<Search size={14} />} />
-        <Select label="Source" hideLabel value={source} onChange={(event) => setSource(event.target.value)} className="ui-field--narrow">
+        <Select label="Source" hideLabel value={effectiveSource} onChange={(event) => setSource(event.target.value)} className="ui-field--narrow">
           <option value="">All sources</option>
-          {sourceList.map((item) => <option key={item.name} value={item.name}>{item.displayName}</option>)}
+          {sourceList.map((item) => <option key={item.name} value={item.name}>{sourceLabels.get(item.name)?.label}</option>)}
         </Select>
         {categories.length > 0 && (
           <Select label="Category" hideLabel value={effectiveCategory} onChange={(event) => setCategory(event.target.value)} className="ui-field--narrow">
@@ -64,7 +75,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
             {categories.map((item) => <option key={item} value={item}>{item}</option>)}
           </Select>
         )}
-        <IconButton icon={RotateCw} label="Check sources for new plugins" variant="secondary" disabled={sourceList.length === 0} loading={refreshAll.pending || listings.fetching} onClick={() => void refreshAll.run()} />
+        <IconButton icon={RotateCw} label="Check sources for new plugins" variant="secondary" disabled={sourceList.length === 0} loading={refreshing} onClick={() => void refreshAll.run()} />
       </div>
       {sources.error !== undefined && (
         <InlineAlert tone="danger" title="Couldn't load sources" action={<Button size="sm" loading={sources.fetching} onClick={() => void sources.refetch()}>Try again</Button>}>
@@ -77,26 +88,35 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
         <InlineAlert tone="danger" title="Couldn't load the catalog" action={<Button size="sm" onClick={() => void listings.refetch()}>Try again</Button>}>{errorMessage(listings.error)}</InlineAlert>
       ) : listings.loading ? (
         <SkeletonList rows={5} label="Loading catalog" />
+      ) : all.length === 0 && sources.data === undefined ? (
+        sources.loading ? <SkeletonList rows={5} label="Loading sources" /> : null
       ) : all.length === 0 ? (
-        <EmptyState icon={Compass} title="Nothing to discover yet" description="Add a source to browse the plugins it offers." actions={<Button onClick={onManageSources}>Manage sources</Button>} />
+        sourceList.length === 0 ? (
+          <EmptyState icon={Compass} title="Nothing to discover yet" description="Add a source to browse the plugins it offers." actions={<Button onClick={onManageSources}>Manage sources</Button>} />
+        ) : (
+          <EmptyState icon={Compass} title="Nothing to discover yet" description="Your sources have no plugins to show." actions={<Button loading={refreshing} onClick={() => void refreshAll.run()}>Refresh sources</Button>} />
+        )
       ) : filtered.length === 0 ? (
         <EmptyState size="sm" title="No matching plugins" description="Try a different search or filter." />
       ) : (
         <List label="Available plugins">
-          {filtered.map((listing) => (
-            <ListRow
-              key={listing.id}
-              onOpen={() => setSelected(listing)}
-              openLabel={`${listing.displayName} details`}
-              title={<>{listing.displayName}{listing.installed && <Badge tone="success">Installed</Badge>}{!listing.compatible && <Badge tone="warning">Not supported</Badge>}</>}
-              subtitle={listing.description || "No description."}
-              meta={<span className="cost">{sourceName(listing.marketplace)}</span>}
-            />
-          ))}
+          {filtered.map((listing) => {
+            const sourceLabel = sourceLabels.get(listing.marketplace);
+            return (
+              <ListRow
+                key={listing.id}
+                onOpen={() => setSelected(listing)}
+                openLabel={`${listing.displayName} details${sourceLabel?.ambiguous ? ` from ${sourceLabel.label}` : ""}`}
+                title={<>{listing.displayName}{listing.installed && <Badge tone="success">Installed</Badge>}{!listing.compatible && <Badge tone="warning">Not supported</Badge>}</>}
+                subtitle={listing.description || "No description."}
+                meta={<span className="cost">{sourceLabel?.label ?? listing.marketplace}</span>}
+              />
+            );
+          })}
         </List>
       )}
 
-      {selected && <ListingDialog key={selected.id} listing={selected} sourceName={sourceName(selected.marketplace)} onClose={() => setSelected(null)} />}
+      {selected && <ListingDialog key={selected.id} listing={selected} sourceName={sourceLabels.get(selected.marketplace)?.label ?? selected.marketplace} onClose={() => setSelected(null)} />}
     </div>
   );
 }

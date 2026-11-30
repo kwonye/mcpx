@@ -98,6 +98,36 @@ describe("Recent activity", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(8);
   });
 
+  it("keeps an older applying operation in order until it completes", async () => {
+    const entries = operations(9).map((operation, index): Operation => ({
+      ...operation,
+      label: `Operation ${index + 1}`,
+      phase: index === 8 ? "applying" : "complete",
+      progress: index === 8 ? 0.5 : 1,
+      undoable: index === 8
+    }));
+    const activity = (operations: Operation[]) => <ToastProvider><ActivitySection operations={operations} /></ToastProvider>;
+    const { rerender } = render(activity([...entries].reverse()));
+    const list = screen.getByRole("list", { name: "Recent activity" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.querySelector(".ui-row__title")?.textContent))
+      .toEqual(entries.map(({ label }) => label));
+    expect(within(list).getByRole("progressbar", { name: "Operation 9 progress" })).toHaveAttribute("value", "0.5");
+    expect(screen.queryByRole("button", { name: /show all/i })).not.toBeInTheDocument();
+
+    rerender(activity([...entries.slice(0, 8), { ...entries[8], phase: "complete", progress: 1 }]));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(8);
+    expect(within(list).queryByText("Operation 9")).not.toBeInTheDocument();
+    expect(within(list).queryByRole("progressbar")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all 9" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo", exact: true }));
+    const dialog = screen.getByRole("alertdialog", { name: "Undo this change?" });
+    expect(within(dialog).getByText("Operation 9")).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Undo", exact: true }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(api.management.rollback).toHaveBeenCalledExactlyOnceWith("op-8");
+  });
+
   it("identifies each same-named Undo in its confirmation and cancels without rolling back", () => {
     renderWithProviders(<ActivitySection operations={operations(3).reverse()} />);
     const [newer, older] = screen.getAllByRole("button", { name: "Undo", exact: true });

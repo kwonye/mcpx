@@ -15,12 +15,13 @@ interface ToastItem {
 interface ToastApi {
   success: (title: string, description?: string) => void;
   info: (title: string, description?: string) => void;
-  /** Errors stay until dismissed. Prefer an InlineAlert next to the failing control when there is one. */
+  /** Errors never auto-dismiss. Prefer an InlineAlert next to the failing control when there is one. */
   error: (title: string, description?: string) => void;
   dismiss: (id: number) => void;
 }
 
-const SUCCESS_DISMISS_MS = 4000;
+const MAX_TOASTS = 4;
+const TRANSIENT_DISMISS_MS = 4000;
 const ToastContext = createContext<ToastApi | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -33,7 +34,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const push = useCallback((tone: ToastTone, title: string, description?: string) => {
     const id = nextId.current++;
-    setItems((current) => [...current.slice(-3), { id, tone, title, description }]);
+    const item = { id, tone, title, description };
+    setItems((current) => {
+      if (current.length < MAX_TOASTS) return [...current, item];
+
+      const oldestTransient = current.findIndex((toast) => toast.tone !== "error");
+      if (oldestTransient === -1 && tone !== "error") return current;
+
+      const evictIndex = Math.max(0, oldestTransient);
+      return [...current.filter((_, index) => index !== evictIndex), item];
+    });
   }, []);
 
   const api = useMemo<ToastApi>(() => ({
@@ -47,28 +57,47 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={api}>
       {children}
       <div className="ui-toasts" aria-live="polite" aria-relevant="additions">
-        {items.map((item) => <Toast key={item.id} item={item} onDismiss={() => dismiss(item.id)} />)}
+        {items.map((item) => <Toast key={item.id} item={item} onDismiss={dismiss} />)}
       </div>
     </ToastContext.Provider>
   );
 }
 
-function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) {
+function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: ToastApi["dismiss"] }) {
+  const [pointerInside, setPointerInside] = useState(false);
+  const [focusInside, setFocusInside] = useState(false);
+  const isReading = pointerInside || focusInside;
+  const remainingMs = useRef(TRANSIENT_DISMISS_MS);
+  const dismiss = useCallback(() => onDismiss(item.id), [item.id, onDismiss]);
+
   useEffect(() => {
-    if (item.tone === "error") return;
-    const timer = setTimeout(onDismiss, SUCCESS_DISMISS_MS);
-    return () => clearTimeout(timer);
-  }, [item.tone, onDismiss]);
+    if (item.tone === "error" || isReading) return;
+    const deadline = performance.now() + remainingMs.current;
+    const timer = setTimeout(dismiss, remainingMs.current);
+    return () => {
+      clearTimeout(timer);
+      remainingMs.current = Math.max(0, deadline - performance.now());
+    };
+  }, [dismiss, isReading, item.tone]);
 
   const Icon = item.tone === "success" ? CheckCircle2 : item.tone === "error" ? XCircle : Info;
   return (
-    <div className={`ui-toast ui-toast--${item.tone}`} role={item.tone === "error" ? "alert" : "status"}>
+    <div
+      className={`ui-toast ui-toast--${item.tone}`}
+      role={item.tone === "error" ? "alert" : "status"}
+      onPointerEnter={() => setPointerInside(true)}
+      onPointerLeave={() => setPointerInside(false)}
+      onFocus={() => setFocusInside(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocusInside(false);
+      }}
+    >
       <Icon className="ui-toast__icon" size={15} strokeWidth={1.9} aria-hidden />
       <div className="ui-toast__text">
         <p className="ui-toast__title">{item.title}</p>
         {item.description && <p className="ui-toast__description">{item.description}</p>}
       </div>
-      <IconButton icon={X} label="Dismiss notification" size="sm" onClick={onDismiss} tooltip={false} />
+      <IconButton icon={X} label={`Dismiss notification: ${item.title}`} size="sm" onClick={dismiss} tooltip={false} />
     </div>
   );
 }

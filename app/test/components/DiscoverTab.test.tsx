@@ -50,7 +50,7 @@ describe("Discover recovery", () => {
     marketplaces.list.mockResolvedValue([alpha, beta]);
     renderWithProviders(<DiscoverTab onManageSources={vi.fn()} />, { navigation: false });
 
-    const row = await screen.findByRole("button", { name: "Notes details" });
+    const row = await screen.findByRole("button", { name: /^Notes details/ });
     expect.soft(refreshButton()).toBeDisabled();
     fireEvent.click(refreshButton());
     await act(async () => initial.reject(new Error("Source list unavailable")));
@@ -90,7 +90,7 @@ describe("Discover recovery", () => {
     });
     renderWithProviders(<DiscoverTab onManageSources={vi.fn()} />, { navigation: false });
 
-    const row = await screen.findByRole("button", { name: "Notes details" });
+    const row = await screen.findByRole("button", { name: /^Notes details/ });
     row.focus();
     fireEvent.click(row);
     const panel = screen.getByRole("dialog", { name: "Notes" });
@@ -125,5 +125,112 @@ describe("Discover recovery", () => {
     expect(alert).toHaveTextContent("Team (team-beta): Refresh failed");
     expect(alert).not.toHaveTextContent("Partner");
     expect(marketplaces.refresh.mock.calls).toEqual([[alpha.name], [beta.name], [partner.name]]);
+  });
+
+  it("clears the selected source only when a successful refresh removes it", async () => {
+    const other = { ...listing, id: "team-beta/docs", displayName: "Docs", marketplace: beta.name };
+    marketplaces.list.mockResolvedValue([alpha, beta]);
+    marketplaces.browse.mockResolvedValue([listing, other]);
+    renderWithProviders(<DiscoverTab onManageSources={vi.fn()} />, { navigation: false });
+
+    const source = screen.getByRole("combobox", { name: "Source" });
+    await waitFor(() => expect(within(source).getAllByRole("option")).toHaveLength(3));
+    await waitFor(() => expect(refreshButton()).toBeEnabled());
+    fireEvent.change(source, { target: { value: alpha.name } });
+    expect(source).toHaveValue(alpha.name);
+    expect(screen.queryByRole("button", { name: /^Docs details/ })).not.toBeInTheDocument();
+
+    const pending = Promise.withResolvers<ManagedMarketplace[]>();
+    marketplaces.list.mockImplementationOnce(() => pending.promise);
+    fireEvent.click(refreshButton());
+    await waitFor(() => expect(marketplaces.list).toHaveBeenCalledTimes(2));
+    expect(source).toHaveValue(alpha.name);
+    expect(screen.getByRole("button", { name: /^Notes details/ })).toBeInTheDocument();
+    await act(async () => pending.reject(new Error("Source list unavailable")));
+    expect(await screen.findByText("Couldn't load sources")).toBeInTheDocument();
+    expect(source).toHaveValue(alpha.name);
+    expect(screen.getByRole("button", { name: /^Notes details/ })).toBeInTheDocument();
+
+    marketplaces.list.mockResolvedValueOnce([beta]);
+    marketplaces.browse.mockResolvedValueOnce([other]);
+    await waitFor(() => expect(refreshButton()).toBeEnabled());
+    fireEvent.click(refreshButton());
+    expect(await screen.findByRole("button", { name: "Docs details" })).toBeInTheDocument();
+    expect(source).toHaveValue("");
+    expect(within(source).getByRole("option", { name: "All sources", selected: true })).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load sources")).not.toBeInTheDocument();
+
+    await waitFor(() => expect(refreshButton()).toBeEnabled());
+    fireEvent.click(refreshButton());
+    await waitFor(() => expect(marketplaces.list).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(refreshButton()).toBeEnabled());
+    expect(source).toHaveValue("");
+    expect(screen.getByRole("button", { name: /^Notes details/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Docs details/ })).toBeInTheDocument();
+  });
+
+  it("identifies duplicate source names in the filter, listing rows and details", async () => {
+    const other = { ...listing, id: "team-beta/notes", marketplace: beta.name };
+    const unique = { ...listing, id: "partner/docs", displayName: "Docs", marketplace: partner.name };
+    marketplaces.browse.mockResolvedValue([listing, other, unique]);
+    marketplaces.inspect.mockResolvedValue({
+      ...other, description: "Beta details", manifest: null,
+      discovered: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] }
+    });
+    renderWithProviders(<DiscoverTab onManageSources={vi.fn()} />, { navigation: false });
+
+    const source = screen.getByRole("combobox", { name: "Source" });
+    expect(await within(source).findByRole("option", { name: "Team (team-alpha)" })).toHaveValue(alpha.name);
+    expect(within(source).getByRole("option", { name: "Team (team-beta)" })).toHaveValue(beta.name);
+    expect(within(source).getByRole("option", { name: "Partner" })).toHaveValue(partner.name);
+
+    const alphaRow = screen.getByRole("button", { name: "Notes details from Team (team-alpha)" });
+    expect(alphaRow).toHaveTextContent("Team (team-alpha)");
+    const betaRow = screen.getByRole("button", { name: "Notes details from Team (team-beta)" });
+    expect(betaRow).toHaveTextContent("Team (team-beta)");
+    expect(screen.getByRole("button", { name: "Docs details" })).toHaveTextContent(/Partner$/);
+    fireEvent.change(source, { target: { value: beta.name } });
+    expect(alphaRow).not.toBeInTheDocument();
+    fireEvent.click(betaRow);
+
+    const panel = screen.getByRole("dialog", { name: "Notes" });
+    expect(panel).toHaveAccessibleDescription("Team (team-beta)");
+    expect(await within(panel).findByText("Beta details")).toBeInTheDocument();
+    expect(marketplaces.inspect.mock.calls).toEqual([[other.id]]);
+  });
+
+  it("waits for source status before offering to manage an empty catalog", async () => {
+    const initial = Promise.withResolvers<ManagedMarketplace[]>();
+    marketplaces.list.mockImplementationOnce(() => initial.promise).mockResolvedValue([]);
+    marketplaces.browse.mockResolvedValue([]);
+    const manageSources = vi.fn();
+    renderWithProviders(<DiscoverTab onManageSources={manageSources} />, { navigation: false });
+
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "Manage sources" })).not.toBeInTheDocument();
+    await act(async () => initial.reject(new Error("Source list unavailable")));
+    const alert = await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Manage sources" })).not.toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Manage sources" }));
+    expect(manageSources).toHaveBeenCalledOnce();
+    expect(marketplaces.refresh).not.toHaveBeenCalled();
+  });
+
+  it("offers to refresh a configured source when the catalog is empty", async () => {
+    marketplaces.list.mockResolvedValue([alpha]);
+    marketplaces.browse.mockResolvedValue([]);
+    const manageSources = vi.fn();
+    renderWithProviders(<DiscoverTab onManageSources={manageSources} />, { navigation: false });
+
+    expect(await screen.findByText("Your sources have no plugins to show.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage sources" })).not.toBeInTheDocument();
+    marketplaces.browse.mockResolvedValueOnce([listing]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh sources" }));
+
+    expect(await screen.findByRole("button", { name: "Notes details" })).toBeInTheDocument();
+    expect(marketplaces.refresh.mock.calls).toEqual([[alpha.name]]);
+    expect(manageSources).not.toHaveBeenCalled();
   });
 });

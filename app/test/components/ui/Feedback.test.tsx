@@ -27,7 +27,7 @@ describe("Toast", () => {
     act(() => vi.advanceTimersByTime(10_000));
     expect(screen.queryByText("Saved github")).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification: Couldn't save" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
