@@ -10,7 +10,7 @@ export const IPC = {
   // App + window
   OPEN_DASHBOARD: "mcpx:open-dashboard",
   QUIT_APP: "mcpx:quit-app",
-  /** event: main -> dashboard, payload is one route string (see DashboardRoute). */
+  /** event: main -> dashboard (see DashboardIntent). */
   NAVIGATE: "navigate",
 
   // Status + gateway
@@ -116,11 +116,24 @@ export const IPC = {
 export type IpcChannelKey = keyof typeof IPC;
 export type IpcChannel = (typeof IPC)[IpcChannelKey];
 
-/** Routes the main process may send on IPC.NAVIGATE. */
+/** Routes the dashboard understands. */
 export const DASHBOARD_ROUTES = ["servers", "clients", "addons", "projects", "settings"] as const;
 export type DashboardRoute = (typeof DASHBOARD_ROUTES)[number];
-/**
- * Optional intent suffix the desktop app itself uses (e.g. the popover's
- * "Add server" sends "servers:add"). Renderers ignore unknown suffixes.
- */
-export type DashboardIntent = DashboardRoute | `${DashboardRoute}:${string}`;
+export type DashboardOpenRoute = DashboardRoute | "servers:add";
+export type DashboardServerSelection = { route: "servers"; serverName: string };
+export type DashboardIntent = DashboardOpenRoute | DashboardServerSelection | `servers:auth:${string}`;
+
+export function isDashboardRoute(value: string): value is DashboardRoute {
+  return (DASHBOARD_ROUTES as readonly string[]).includes(value);
+}
+
+export function isDashboardIntent(value: unknown): value is DashboardIntent {
+  if (typeof value === "string") {
+    return isDashboardRoute(value) || value === "servers:add" ||
+      (value.startsWith("servers:auth:") && value.length > "servers:auth:".length);
+  }
+  return typeof value === "object" && value !== null &&
+    Reflect.ownKeys(value).length === 2 && Object.hasOwn(value, "route") && Object.hasOwn(value, "serverName") &&
+    "route" in value && value.route === "servers" && "serverName" in value &&
+    typeof value.serverName === "string" && value.serverName.trim().length > 0;
+}

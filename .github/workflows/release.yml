@@ -414,6 +414,7 @@ jobs:
           path: |
             app/dist/**/*.AppImage
             app/dist/**/*.deb
+            app/dist/latest-linux.yml
 
   build-desktop-windows:
     needs: orchestrate
@@ -573,7 +574,6 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: cli-tarball
-          retention-days: 7
           path: cli-tarball/
 
       - name: Download CLI artifacts
@@ -581,7 +581,6 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: cli-dist
-          retention-days: 7
           path: cli-dist/
 
       - name: Download CLI source maps
@@ -665,7 +664,6 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: desktop-dist-macos
-          retention-days: 7
           path: desktop-dist-macos/
 
       - name: Download Linux desktop artifacts
@@ -673,7 +671,6 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: desktop-dist-linux
-          retention-days: 7
           path: desktop-dist-linux/
 
       - name: Download Windows desktop artifacts
@@ -681,7 +678,6 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: desktop-dist-windows
-          retention-days: 7
           path: desktop-dist-windows/
 
       - name: Create GitHub Release
@@ -690,6 +686,7 @@ jobs:
           tag_name: ${{ needs.orchestrate.outputs.tag }}
           body: ${{ needs.orchestrate.outputs.release_body }}
           draft: false
+          make_latest: ${{ needs.orchestrate.outputs.include_desktop }}
           overwrite_files: true
           files: |
             desktop-dist-macos/*.dmg
@@ -698,6 +695,7 @@ jobs:
             desktop-dist-macos/*latest*.yml
             desktop-dist-linux/*.AppImage
             desktop-dist-linux/*.deb
+            desktop-dist-linux/latest-linux.yml
             desktop-dist-windows/*.exe
             desktop-dist-windows/*.blockmap
             desktop-dist-windows/*latest*.yml

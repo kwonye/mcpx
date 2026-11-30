@@ -292,13 +292,53 @@ describe("auth", () => {
     const first = invoke(IPC.START_OAUTH, "github");
     const second = invoke(IPC.START_OAUTH, "github");
     expect(core.runOAuthLogin).toHaveBeenCalledTimes(1);
-    expect(sent).toContainEqual({ channel: IPC.OAUTH_PROGRESS, payload: expect.objectContaining({ serverName: "github", phase: "awaiting-browser" }) });
-    expect(await invoke(IPC.OAUTH_REOPEN, "github")).toEqual({ reopened: true });
+    expect(sent).toContainEqual({ channel: IPC.OAUTH_PROGRESS, payload: { serverName: "github", phase: "awaiting-browser", expiresAt: 1 } });
     expect(await invoke(IPC.CANCEL_OAUTH, "github")).toEqual({ cancelled: true });
     finish();
     await expect(first).resolves.toEqual({ serverName: "github", authorized: true });
     await expect(second).resolves.toEqual({ serverName: "github", authorized: true });
     expect(sent).toContainEqual({ channel: IPC.OAUTH_PROGRESS, payload: { serverName: "github", phase: "done" } });
+  });
+
+  it("reports reopen failure safely and waits for the opener before reporting retry success", async () => {
+    const login = Promise.withResolvers<{ serverName: string; authorized: boolean }>();
+    const authorizationUrl = "https://auth.example/authorize";
+    core.runOAuthLogin.mockImplementationOnce((_name, _spec, _secrets, _openUrl, _a, _b, options) => {
+      options.onProgress({ phase: "awaiting-browser", authorizationUrl, expiresAt: 1 });
+      return login.promise;
+    });
+    await load();
+    const start = invoke(IPC.START_OAUTH, "github");
+    const failed = Promise.reject(new Error(`Mock failure: ${authorizationUrl}`));
+    void failed.catch(() => {});
+    shell.openExternal.mockReturnValueOnce(failed);
+
+    await expect(invoke(IPC.OAUTH_REOPEN, "github")).rejects.toEqual(new Error("Couldn't open the sign-in page."));
+    expect(shell.openExternal).toHaveBeenCalledTimes(1);
+
+    const opener = Promise.withResolvers<undefined>();
+    shell.openExternal.mockReturnValueOnce(opener.promise);
+    const settled = vi.fn();
+    const retry = Promise.resolve(invoke(IPC.OAUTH_REOPEN, "github")).then(settled);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    expect(shell.openExternal.mock.calls).toEqual([[authorizationUrl], [authorizationUrl]]);
+    opener.resolve(undefined);
+    await retry;
+    expect(settled).toHaveBeenCalledWith({ reopened: true });
+    expect(core.runOAuthLogin).toHaveBeenCalledTimes(1);
+
+    login.resolve({ serverName: "github", authorized: true });
+    await start;
+    expect(await invoke(IPC.OAUTH_REOPEN, "github")).toEqual({ reopened: false });
+    expect(shell.openExternal).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns false without calling the opener when there is no stored session link", async () => {
+    await load();
+    expect(await invoke(IPC.OAUTH_REOPEN, "github")).toEqual({ reopened: false });
+    expect(shell.openExternal).not.toHaveBeenCalled();
+    expect(core.runOAuthLogin).not.toHaveBeenCalled();
   });
 
   it("refuses browser sign-in for local commands", async () => {
@@ -376,6 +416,29 @@ describe("app, settings and secrets", () => {
     expect(webContents.once).toHaveBeenCalledWith("did-finish-load", expect.any(Function));
     (webContents.once.mock.calls[0][1] as () => void)();
     expect(sent).toContainEqual({ channel: IPC.NAVIGATE, payload: "servers:add" });
+  });
+
+  it("OPEN_DASHBOARD forwards only a closed Servers selection or bare route", async () => {
+    await load();
+    const selection = { route: "servers", serverName: "fixture-two:auth:literal" };
+    await invoke(IPC.OPEN_DASHBOARD, selection);
+    await invoke(IPC.OPEN_DASHBOARD, { route: "servers" });
+    for (const invalid of [
+      { ...selection, url: "https://example.invalid" },
+      { ...selection, route: "settings" },
+      { ...selection, serverName: " " },
+      { ...selection, serverName: 42 },
+      { route: "servers:auth:fixture-two" },
+      { route: "https://example.invalid" }
+    ]) {
+      await expect(invoke(IPC.OPEN_DASHBOARD, invalid)).rejects.toMatchObject({ code: "validation_error" });
+    }
+    expect(sent.filter(({ channel }) => channel === IPC.NAVIGATE)).toEqual([
+      { channel: IPC.NAVIGATE, payload: selection },
+      { channel: IPC.NAVIGATE, payload: "servers" }
+    ]);
+    expect(core.runOAuthLogin).not.toHaveBeenCalled();
+    expect(core.probeOAuthSupport).not.toHaveBeenCalled();
   });
 
   it("applies login-item and auto-update side effects only for changed keys", async () => {

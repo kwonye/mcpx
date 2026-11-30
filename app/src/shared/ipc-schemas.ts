@@ -4,7 +4,7 @@
  * lock-step with the argument tuple declared in `ipc-contract.ts`.
  */
 import { z } from "zod";
-import { IPC } from "./ipc-channels";
+import { DASHBOARD_ROUTES, IPC } from "./ipc-channels";
 import type { InvokeChannel, IpcArgs } from "./ipc-contract";
 
 const name = z.string().trim().min(1, "Name must not be empty");
@@ -55,7 +55,10 @@ const none = z.tuple([]);
 const one = <T extends z.ZodType>(schema: T) => z.tuple([schema]);
 
 export const ipcSchemas = {
-  [IPC.OPEN_DASHBOARD]: z.tuple([z.object({ route: z.string().max(64).optional() }).optional()]),
+  [IPC.OPEN_DASHBOARD]: z.tuple([z.union([
+    z.strictObject({ route: z.enum([...DASHBOARD_ROUTES, "servers:add"]).optional() }),
+    z.strictObject({ route: z.literal("servers"), serverName: z.string().refine((value) => value.trim().length > 0) })
+  ]).optional()]),
   [IPC.QUIT_APP]: none,
 
   [IPC.GET_STATUS]: none,

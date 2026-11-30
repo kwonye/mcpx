@@ -1,5 +1,6 @@
 import { useId, useMemo } from "react";
 import { AppWindow, ExternalLink, LogIn, Plus, Power, RotateCw, X } from "lucide-react";
+import type { DashboardOpenRoute } from "../../shared/ipc-channels";
 import { Button, IconButton, InlineAlert, Menu, Skeleton, StatusDot, StatusLabel, Switch } from "../components/ui";
 import { api } from "../lib/api";
 import { needsAttention } from "../lib/domain";
@@ -21,7 +22,7 @@ export function Popover() {
   const rest = sorted.filter((server) => !needsAttention(server.state));
   const total = gatewayRunning && tokens.data?.gatewayRunning ? tokens.data.totalGlobalTokens : 0;
 
-  const open = (route?: string) => void api().app.openDashboard(route ? { route } : undefined).catch(() => {});
+  const open = (route?: DashboardOpenRoute) => void api().app.openDashboard(route ? { route } : undefined).catch(() => {});
 
   return (
     <div className="popover">
@@ -127,7 +128,7 @@ function AttentionRow({ server }: { server: ServerView }) {
       {server.state.signIn ? (
         <Button size="sm" variant="primary" icon={LogIn} aria-describedby={describedBy} onClick={() => void api().auth.request(server.name).catch(() => {})}>Sign in</Button>
       ) : (
-        <Button size="sm" aria-describedby={describedBy} onClick={() => void api().app.openDashboard({ route: "servers" }).catch(() => {})}>Details</Button>
+        <Button size="sm" aria-describedby={describedBy} onClick={() => void api().app.openDashboard({ route: "servers", serverName: server.name }).catch(() => {})}>Details</Button>
       )}
       {server.pendingAuth && (
         <IconButton icon={X} size="sm" label={`Dismiss sign-in reminder for ${server.name}`} onClick={() => void api().auth.dismiss(server.name).catch(() => {})} tooltipAlign="end" />

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, KeyRound, LogIn } from "lucide-react";
 import type { OAuthSupport } from "@mcpx/core";
 import { Button, InlineAlert, Input, Spinner } from "../../components/ui";
@@ -36,6 +36,8 @@ export function SignInPanel({ serverName, transport, oauthSupport: initialSuppor
   const [checking, setChecking] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const [reopenError, setReopenError] = useState<string | null>(null);
+  const [reopening, setReopening] = useState(false);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [showToken, setShowToken] = useState(transport !== "http");
@@ -43,6 +45,7 @@ export function SignInPanel({ serverName, transport, oauthSupport: initialSuppor
   const [token, setToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [savingToken, setSavingToken] = useState(false);
+  const reopenRequest = useRef<symbol | null>(null);
   const runningChange = useRef(onRunningChange);
   runningChange.current = onRunningChange;
 
@@ -85,6 +88,32 @@ export function SignInPanel({ serverName, transport, oauthSupport: initialSuppor
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [phase, expiresAt]);
+
+  useLayoutEffect(() => {
+    setReopenError(null);
+    setReopening(false);
+    return () => {
+      reopenRequest.current = null;
+    };
+  }, [phase, serverName]);
+
+  async function reopenSignInPage() {
+    if (reopenRequest.current !== null) return;
+    const request = Symbol();
+    reopenRequest.current = request;
+    setReopening(true);
+    let feedback: string | null;
+    try {
+      const { reopened } = await api().auth.reopenOAuth(serverName);
+      feedback = reopened ? null : "This sign-in link has expired. Cancel and sign in again.";
+    } catch {
+      feedback = "Couldn't open the sign-in page. Try again.";
+    }
+    if (reopenRequest.current !== request) return;
+    reopenRequest.current = null;
+    setReopening(false);
+    setReopenError(feedback);
+  }
 
   async function signInWithBrowser() {
     setOauthError(null);
@@ -134,9 +163,18 @@ export function SignInPanel({ serverName, transport, oauthSupport: initialSuppor
           <>
             <p className="sign-in__muted">Approve access for <strong>{serverName}</strong> in the browser window that just opened, then come back here.</p>
             <div className="sign-in__row">
-              <Button size="sm" icon={ExternalLink} onClick={() => void api().auth.reopenOAuth(serverName).catch(() => {})}>Open the page again</Button>
+              <Button
+                size="sm"
+                icon={ExternalLink}
+                aria-disabled={reopening || undefined}
+                aria-busy={reopening || undefined}
+                onClick={() => void reopenSignInPage()}
+              >
+                Open the page again
+              </Button>
               <Button size="sm" variant="ghost" onClick={() => void api().auth.cancelOAuth(serverName).catch(() => {})}>Cancel</Button>
             </div>
+            {reopenError && <InlineAlert tone="danger">{reopenError}</InlineAlert>}
             {seconds !== null && <p className="sign-in__muted sign-in__countdown">Link expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</p>}
           </>
         )}

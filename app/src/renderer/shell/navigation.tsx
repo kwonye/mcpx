@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { DASHBOARD_ROUTES, type DashboardRoute } from "../../shared/ipc-channels";
+import { isDashboardIntent, isDashboardRoute, type DashboardRoute } from "../../shared/ipc-channels";
 import type { DesktopTab } from "../../shared/desktop-settings";
 import type { TelemetryTab } from "../../shared/ipc-contract";
 import { api } from "../lib/api";
@@ -32,22 +32,15 @@ const ROUTE_TO_TAB: Record<Route, DesktopTab> = { servers: "servers", clients: "
 const TAB_TO_ROUTE: Record<string, Route> = { overview: "servers", servers: "servers", harnesses: "clients", activity: "clients", projects: "projects", plugins: "addons", skills: "addons", settings: "settings" };
 const TELEMETRY_TABS: Partial<Record<Route, TelemetryTab>> = { servers: "servers", projects: "projects", addons: "plugins", settings: "settings" };
 
-export function isRoute(value: string): value is Route {
-  return (DASHBOARD_ROUTES as readonly string[]).includes(value);
-}
-
 /**
- * Parses what main sends on "navigate": a bare route ("clients"), or a route
- * with an intent the desktop app uses itself ("servers:add",
- * "servers:auth:<server>"). Unknown strings are ignored.
+ * Parses internal dashboard navigation, including a Servers detail selection.
  */
-export function parseNavigation(value: unknown): { route: Route; intent: Intent | null } | null {
-  if (typeof value !== "string") return null;
-  const [head, action, ...rest] = value.split(":");
-  if (!isRoute(head)) return null;
-  if (head === "servers" && action === "add") return { route: head, intent: { type: "add-server" } };
-  if (head === "servers" && action === "auth" && rest.length > 0) return { route: head, intent: { type: "sign-in", serverName: rest.join(":") } };
-  return { route: head, intent: null };
+export function parseNavigation(value: unknown): { route: Route; intent: Intent | null; serverName?: string } | null {
+  if (!isDashboardIntent(value)) return null;
+  if (typeof value !== "string") return { ...value, intent: null };
+  if (isDashboardRoute(value)) return { route: value, intent: null };
+  if (value === "servers:add") return { route: "servers", intent: { type: "add-server" } };
+  return { route: "servers", intent: { type: "sign-in", serverName: value.slice("servers:auth:".length) } };
 }
 
 export function NavigationProvider({ children, initialRoute = "servers" }: { children: ReactNode; initialRoute?: Route }) {
@@ -57,10 +50,10 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
   const [intent, setIntent] = useState<Intent | null>(null);
   const navigated = useRef(false);
 
-  const go = useCallback((next: Route) => {
+  const go = useCallback((next: Route, selectedServer: string | null = null) => {
     navigated.current = true;
     setRoute(next);
-    setServerName(null);
+    setServerName(selectedServer);
     const telemetryTab = TELEMETRY_TABS[next];
     if (telemetryTab) void api().telemetry.captureTabViewed(telemetryTab).catch(() => {});
     void api().settings.update({ activeTab: ROUTE_TO_TAB[next] }).catch(() => {});
@@ -82,7 +75,7 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
   useEffect(() => api().app.onNavigate((raw) => {
     const parsed = parseNavigation(raw);
     if (!parsed) return;
-    go(parsed.route);
+    go(parsed.route, parsed.serverName);
     if (parsed.intent) setIntent(parsed.intent);
   }), [go]);
 
@@ -94,8 +87,8 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
     go,
     openServer: (name) => {
       navigated.current = true;
-      if (route !== "servers") go("servers");
-      setServerName(name);
+      if (route !== "servers") go("servers", name);
+      else setServerName(name);
     },
     openProject: (path) => setProjectPath(path),
     request: (next) => setIntent(next),

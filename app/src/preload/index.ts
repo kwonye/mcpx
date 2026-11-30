@@ -3,7 +3,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { IpcRendererEvent } from "electron";
 import type { TelemetryStatus } from "@mcpx/core";
-import { IPC } from "../shared/ipc-channels";
+import { IPC, isDashboardIntent, type DashboardIntent } from "../shared/ipc-channels";
 import type { InvokeChannel, IpcArgs, IpcResult, OAuthProgressPayload, PendingAuthEntry } from "../shared/ipc-contract";
 
 const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/;
@@ -27,10 +27,10 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 
 // Main may send "navigate" on did-finish-load, before React subscribes, so
 // listen from preload load time and replay the last route to late subscribers.
-let lastRoute: string | null = null;
-const navigateListeners = new Set<(route: string) => void>();
+let lastRoute: DashboardIntent | null = null;
+const navigateListeners = new Set<(route: DashboardIntent) => void>();
 ipcRenderer.on(IPC.NAVIGATE, (_event: IpcRendererEvent, route: unknown) => {
-  if (typeof route !== "string") return;
+  if (!isDashboardIntent(route)) return;
   if (navigateListeners.size === 0) {
     lastRoute = route;
     return;
@@ -38,7 +38,7 @@ ipcRenderer.on(IPC.NAVIGATE, (_event: IpcRendererEvent, route: unknown) => {
   for (const listener of navigateListeners) listener(route);
 });
 
-function onNavigate(callback: (route: string) => void): () => void {
+function onNavigate(callback: (route: DashboardIntent) => void): () => void {
   navigateListeners.add(callback);
   if (lastRoute !== null) {
     const route = lastRoute;

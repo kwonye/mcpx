@@ -79,14 +79,13 @@ import {
   inspectMarketplacePlugin,
   installMarketplacePlugin,
   type HttpServerSpec,
-  type OAuthProgressEvent,
   type SyncSummary,
   type TelemetryEvent,
   type TelemetryStatus
 } from "@mcpx/core";
-import { IPC } from "../shared/ipc-channels";
+import { IPC, type DashboardIntent } from "../shared/ipc-channels";
 import { ipcSchemas } from "../shared/ipc-schemas";
-import type { AuthProbe, InvokeChannel, IpcArgs, IpcResult, ParsedServerInput, TokenCount, TokenCountsReport } from "../shared/ipc-contract";
+import type { AuthProbe, InvokeChannel, IpcArgs, IpcResult, OAuthProgressPayload, ParsedServerInput, TokenCount, TokenCountsReport } from "../shared/ipc-contract";
 import { GATEWAY_FETCH_TIMEOUT_MS } from "../shared/timeouts";
 import { isClientAddCommand, looksLikeUrl, suggestNameFromCommand, suggestNameFromUrl } from "../shared/server-input";
 import { openDashboard } from "./dashboard";
@@ -388,7 +387,7 @@ function broadcastTelemetryStatus(status: TelemetryStatus): void {
   broadcast(IPC.TELEMETRY_CHANGED, status);
 }
 
-function openDashboardAt(route?: string): void {
+function openDashboardAt(route?: DashboardIntent): void {
   const window = openDashboard() as BrowserWindow | undefined;
   if (!route || !window || window.isDestroyed()) return;
   const send = () => {
@@ -467,7 +466,7 @@ interface InFlightOAuth {
 const inFlightOAuth = new Map<string, InFlightOAuth>();
 const oauthAuthorizationUrls = new Map<string, string>();
 
-function broadcastOAuthProgress(serverName: string, event: OAuthProgressEvent | { phase: "done" | "cancelled" | "error"; message?: string }): void {
+function broadcastOAuthProgress(serverName: string, event: Omit<OAuthProgressPayload, "serverName">): void {
   broadcast(IPC.OAUTH_PROGRESS, { serverName, ...event });
 }
 
@@ -492,8 +491,12 @@ function startOAuth(serverName: string): Promise<{ serverName: string; authorize
         {
           signal: controller.signal,
           onProgress: (event) => {
-            if (event.phase === "awaiting-browser") oauthAuthorizationUrls.set(serverName, event.authorizationUrl);
-            broadcastOAuthProgress(serverName, event);
+            if (event.phase === "awaiting-browser") {
+              oauthAuthorizationUrls.set(serverName, event.authorizationUrl);
+              broadcastOAuthProgress(serverName, { phase: event.phase, expiresAt: event.expiresAt });
+            } else {
+              broadcastOAuthProgress(serverName, event);
+            }
           }
         }
       );
@@ -535,7 +538,9 @@ export function registerIpcHandlers(options: { controlService?: boolean } = {}):
   if (useControlService) connectManagementEvents();
 
   // App + window --------------------------------------------------------------
-  handle(IPC.OPEN_DASHBOARD, (request) => openDashboardAt(request?.route));
+  handle(IPC.OPEN_DASHBOARD, (request) => {
+    openDashboardAt(request?.serverName === undefined ? request?.route : request);
+  });
   handle(IPC.QUIT_APP, () => quitApp());
 
   // Status + gateway ----------------------------------------------------------
@@ -738,10 +743,15 @@ export function registerIpcHandlers(options: { controlService?: boolean } = {}):
     return { cancelled: Boolean(entry) };
   });
 
-  handle(IPC.OAUTH_REOPEN, (serverName) => {
+  handle(IPC.OAUTH_REOPEN, async (serverName) => {
     const url = oauthAuthorizationUrls.get(serverName);
-    if (url) void shell.openExternal(url);
-    return { reopened: Boolean(url) };
+    if (!url) return { reopened: false };
+    try {
+      await shell.openExternal(url);
+    } catch {
+      throw new Error("Couldn't open the sign-in page.");
+    }
+    return { reopened: true };
   });
 
   // Projects ------------------------------------------------------------------

@@ -28,7 +28,7 @@ import type {
   TelemetryStatus,
   UpstreamServerSpec
 } from "@mcpx/core";
-import type { IPC } from "./ipc-channels";
+import type { DashboardOpenRoute, DashboardServerSelection, IPC } from "./ipc-channels";
 import type { DesktopSettings, DesktopSettingsPatch } from "./desktop-settings";
 
 export interface PendingAuthEntry {
@@ -43,7 +43,6 @@ export type OAuthPhase = "discovering" | "awaiting-browser" | "exchanging" | "sy
 export interface OAuthProgressPayload {
   serverName: string;
   phase: OAuthPhase | (string & {});
-  authorizationUrl?: string;
   expiresAt?: number;
   message?: string;
 }
@@ -164,9 +163,7 @@ export interface UpdateCheckResult {
   message: string;
 }
 
-export interface OpenDashboardRequest {
-  route?: string;
-}
+export type OpenDashboardRequest = { route?: DashboardOpenRoute; serverName?: never } | DashboardServerSelection;
 
 /** Tabs the anonymous desktop_tab_viewed event may report. */
 export type TelemetryTab = "servers" | "projects" | "plugins" | "settings";
