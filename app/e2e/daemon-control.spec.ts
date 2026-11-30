@@ -17,7 +17,7 @@ async function gatewayLabel(window: Page) {
  */
 async function toggleTo(window: Page, target: "Gateway running" | "Gateway stopped") {
   const nav = window.getByRole("navigation", { name: "Main" });
-  await nav.getByRole("button", { name: target === "Gateway running" ? "Start" : "Stop" }).click();
+  await nav.getByRole("button", { name: target === "Gateway running" ? "Start gateway" : "Stop gateway" }).click();
   try {
     await expect(nav.getByText(target, { exact: true })).toBeVisible({ timeout: 20000 });
   } catch (error) {

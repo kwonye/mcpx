@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Compass, RotateCw, Search } from "lucide-react";
-import type { MarketplaceListing, MarketplacePluginDetail } from "@mcpx/core";
+import type { MarketplaceCatalog, MarketplaceListing, MarketplacePluginDetail } from "@mcpx/core";
 import { Badge, Button, Dialog, EmptyState, IconButton, InlineAlert, Input, List, ListRow, Select, SkeletonList, Spinner, useToast } from "../../components/ui";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
-import { useMutation } from "../../lib/query";
-import { refreshAddons, useListings, useMarketplaces } from "../../hooks/useAddons";
+import { getQueryData, useMutation } from "../../lib/query";
+import { LISTINGS_KEY, refreshAddons, useListings, useMarketplaces } from "../../hooks/useAddons";
 import { componentLabel } from "./plugin-helpers";
 
 export function DiscoverTab({ onManageSources }: { onManageSources: () => void }) {
@@ -16,6 +16,18 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
   const [source, setSource] = useState("");
   const [category, setCategory] = useState("");
   const [selected, setSelected] = useState<MarketplaceListing | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listingTrigger = useRef<Element | null>(null);
+  const partialRefreshCatalog = useRef<MarketplaceCatalog>(undefined);
+  const [checkedSourceCount, setCheckedSourceCount] = useState(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const shouldResetSource = source !== "" && sources.data !== undefined && !sources.fetching && sources.error === undefined
     && !sourceList.some((item) => item.name === source);
@@ -29,7 +41,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
     return [name, { ambiguous, label: ambiguous ? `${displayName} (${name})` : displayName }];
   }));
 
-  const all = listings.data ?? [];
+  const all = listings.data?.listings ?? [];
   const categories = useMemo(() => [...new Set(all.map((entry) => entry.category).filter((value): value is string => Boolean(value)))].sort(), [all]);
   const effectiveCategory = categories.includes(category) ? category : "";
   const shouldResetCategory = category !== effectiveCategory && listings.data !== undefined && !listings.fetching && listings.error === undefined;
@@ -48,6 +60,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
     });
   }, [all, query, effectiveSource, effectiveCategory]);
   const refreshAll = useMutation(async () => {
+    setCheckedSourceCount(0);
     const results = await Promise.allSettled(sourceList.map((item) => api().marketplaces.refresh(item.name)));
     await refreshAddons();
     const errors = results.flatMap((result, index) => {
@@ -57,14 +70,34 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
       const label = sourceLabels.get(name)?.label ?? name;
       return [`${label}: ${messages.join("; ")}`];
     });
-    if (errors.length > 0) throw new Error(errors.join("; "));
+    if (errors.length > 0) {
+      // A usable catalog from a partial check cannot confirm removals.
+      partialRefreshCatalog.current = getQueryData<MarketplaceCatalog>(LISTINGS_KEY);
+      throw new Error(errors.join("; "));
+    }
+    if (mounted.current) setCheckedSourceCount(results.length);
   });
   const refreshing = refreshAll.pending || listings.fetching;
+  const refreshStatus = checkedSourceCount > 0 && !refreshAll.pending
+    ? `Checked ${checkedSourceCount} ${checkedSourceCount === 1 ? "source" : "sources"}`
+    : "";
+
+  function clearFilters() {
+    setQuery("");
+    setSource("");
+    setCategory("");
+    searchRef.current?.focus();
+  }
+
+  const selectedAvailable = selected && listings.data && !refreshing && listings.error === undefined
+    && listings.data !== partialRefreshCatalog.current && listings.data.incompleteSources.length === 0
+    ? all.some((entry) => entry.id === selected.id)
+    : undefined;
 
   return (
     <div className="view-stack">
       <div className="toolbar">
-        <Input label="Search plugins" hideLabel type="search" placeholder="Search plugins" value={query} onChange={(event) => setQuery(event.target.value)} leading={<Search size={14} />} />
+        <Input ref={searchRef} label="Search plugins" hideLabel type="search" placeholder="Search plugins" value={query} onChange={(event) => setQuery(event.target.value)} leading={<Search size={14} />} />
         <Select label="Source" hideLabel value={effectiveSource} onChange={(event) => setSource(event.target.value)} className="ui-field--narrow">
           <option value="">All sources</option>
           {sourceList.map((item) => <option key={item.name} value={item.name}>{sourceLabels.get(item.name)?.label}</option>)}
@@ -77,6 +110,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
         )}
         <IconButton icon={RotateCw} label="Check sources for new plugins" variant="secondary" disabled={sourceList.length === 0} loading={refreshing} onClick={() => void refreshAll.run()} />
       </div>
+      <p className={refreshStatus ? "summary-line" : "visually-hidden"} role="status">{refreshStatus}</p>
       {sources.error !== undefined && (
         <InlineAlert tone="danger" title="Couldn't load sources" action={<Button size="sm" loading={sources.fetching} onClick={() => void sources.refetch()}>Try again</Button>}>
           {errorMessage(sources.error)}
@@ -97,7 +131,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
           <EmptyState icon={Compass} title="Nothing to discover yet" description="Your sources have no plugins to show." actions={<Button loading={refreshing} onClick={() => void refreshAll.run()}>Refresh sources</Button>} />
         )
       ) : filtered.length === 0 ? (
-        <EmptyState size="sm" title="No matching plugins" description="Try a different search or filter." />
+        <EmptyState size="sm" title="No matching plugins" description="Try a different search or filter." actions={<Button onClick={clearFilters}>Clear search and filters</Button>} />
       ) : (
         <List label="Available plugins">
           {filtered.map((listing) => {
@@ -105,7 +139,10 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
             return (
               <ListRow
                 key={listing.id}
-                onOpen={() => setSelected(listing)}
+                onOpen={() => {
+                  listingTrigger.current = document.activeElement;
+                  setSelected(listing);
+                }}
                 openLabel={`${listing.displayName} details${sourceLabel?.ambiguous ? ` from ${sourceLabel.label}` : ""}`}
                 title={<>{listing.displayName}{listing.installed && <Badge tone="success">Installed</Badge>}{!listing.compatible && <Badge tone="warning">Not supported</Badge>}</>}
                 subtitle={listing.description || "No description."}
@@ -116,14 +153,40 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
         </List>
       )}
 
-      {selected && <ListingDialog key={selected.id} listing={selected} sourceName={sourceLabels.get(selected.marketplace)?.label ?? selected.marketplace} onClose={() => setSelected(null)} />}
+      {selected && (
+        <ListingDialog
+          key={selected.id}
+          listing={selected}
+          available={selectedAvailable}
+          sourceName={sourceLabels.get(selected.marketplace)?.label ?? selected.marketplace}
+          onClose={() => {
+            if (!listingTrigger.current?.isConnected || listingTrigger.current === document.body) searchRef.current?.focus();
+            setSelected(null);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceListing; sourceName: string; onClose: () => void }) {
+function ListingDialog({ listing, available, sourceName, onClose }: {
+  listing: MarketplaceListing;
+  available: boolean | undefined;
+  sourceName: string;
+  onClose: () => void;
+}) {
   const toast = useToast();
+  const open = useRef(true);
+  const footerAction = useRef<HTMLButtonElement>(null);
+  const [lastAvailable, setLastAvailable] = useState(true);
+  if (available !== undefined && available !== lastAvailable) setLastAvailable(available);
+  const unavailable = !(available ?? lastAvailable);
   const [detail, setDetail] = useState<MarketplacePluginDetail | null>(null);
+  function close() {
+    if (!open.current) return;
+    open.current = false;
+    onClose();
+  }
   const inspect = useMutation(async (id: string) => {
     setDetail(await api().marketplaces.inspect(id));
   });
@@ -131,14 +194,20 @@ function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceL
     const plugin = await api().marketplaces.install(id);
     await refreshAddons();
     toast.success(`Installed ${plugin.name}`, "It's now available in your apps.");
-    onClose();
+    close();
   });
 
   const { run: runInspection } = inspect;
   const listingId = listing.id;
   useEffect(() => {
+    open.current = true;
     void runInspection(listingId);
+    return () => { open.current = false; };
   }, [listingId, runInspection]);
+
+  useLayoutEffect(() => {
+    if (unavailable && document.activeElement === document.body) footerAction.current?.focus();
+  }, [unavailable]);
 
   const view = detail ?? listing;
   const installed = view.installed;
@@ -146,21 +215,25 @@ function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceL
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={close}
       title={view.displayName}
       description={[sourceName, view.version ? `v${view.version}` : null, view.author?.name].filter(Boolean).join(" · ")}
       placement="right"
-      dismissible={!install.pending}
+      dismissible={unavailable || !install.pending}
       footer={(
         <>
           {view.homepage && <a className="ui-button ui-button--ghost ui-button--md" href={view.homepage} target="_blank" rel="noreferrer">Homepage</a>}
           <Button
-            variant="primary"
-            loading={install.pending}
-            disabled={installed || !view.compatible}
-            onClick={() => void install.run(listingId)}
+            ref={footerAction}
+            variant={unavailable ? "secondary" : "primary"}
+            loading={!unavailable && install.pending}
+            disabled={!unavailable && (installed || !view.compatible)}
+            onClick={() => {
+              if (unavailable) close();
+              else void install.run(listingId);
+            }}
           >
-            {installed ? "Installed" : view.compatible ? "Install" : "Not supported"}
+            {unavailable ? "Close" : installed ? "Installed" : view.compatible ? "Install" : "Not supported"}
           </Button>
         </>
       )}
@@ -168,8 +241,9 @@ function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceL
       <div className="view-stack">
         <p>{view.description || "No description provided."}</p>
         {install.error && <InlineAlert tone="danger" title="Couldn't install">{install.error}</InlineAlert>}
-        {inspect.pending && <p className="summary-line"><Spinner /> Checking what it includes…</p>}
-        {inspect.error && (
+        {unavailable && <p role="status">No longer in this catalog</p>}
+        {!unavailable && inspect.pending && <p className="summary-line"><Spinner /> Checking what it includes…</p>}
+        {!unavailable && inspect.error && (
           <InlineAlert tone="warning" action={<Button size="sm" onClick={() => void runInspection(listingId)}>Retry</Button>}>
             Couldn't read the full details: {inspect.error}
           </InlineAlert>

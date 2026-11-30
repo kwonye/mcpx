@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { MarketplaceListing, MarketplacePluginDetail } from "@mcpx/core";
+import type { MarketplaceCatalog, MarketplaceListing, MarketplacePluginDetail } from "@mcpx/core";
 import { SKILLS_KEY } from "../../src/renderer/hooks/useAddons";
 import { invalidate } from "../../src/renderer/lib/query";
 import { AddonsView } from "../../src/renderer/views/addons/AddonsView";
@@ -61,10 +61,10 @@ describe("Add-ons: discover and sources", () => {
   beforeEach(() => {
     api = installApi((mock) => {
       mock.marketplaces.list.mockResolvedValue([{ name: "team", displayName: "Team", source: "acme/plugins", builtIn: false, autoUpdate: false, status: "ready", addedAt: "" }]);
-      mock.marketplaces.browse.mockResolvedValue([
+      mock.marketplaces.browse.mockResolvedValue({ incompleteSources: [], listings: [
         { id: "team/sentry", name: "sentry", displayName: "Sentry", marketplace: "team", description: "Errors", tags: [], supportedCapabilities: ["mcpServers"], unsupportedCapabilities: [], compatible: true, installed: false },
         { id: "team/docs", name: "docs", displayName: "Docs", marketplace: "team", description: "Docs", tags: [], supportedCapabilities: [], unsupportedCapabilities: ["agents"], compatible: false, installed: false }
-      ]);
+      ] });
       mock.marketplaces.inspect.mockImplementation(async (id: string) => ({ id, name: "sentry", displayName: "Sentry", marketplace: "team", description: "Errors", tags: [], supportedCapabilities: ["mcpServers"], unsupportedCapabilities: [], compatible: true, installed: false, manifest: null, discovered }));
     });
   });
@@ -162,7 +162,7 @@ describe("Add-ons: discover and sources", () => {
     const notes = { ...docs, id: "team/notes", name: "notes", displayName: "Notes", description: "Writing", category: "Writing" };
     const partner = { ...docs, id: "partner/docs", marketplace: "partner", displayName: "Partner Docs", category: "Collaboration" };
     const catalog = [sentry, docs, notes, partner];
-    api.marketplaces.browse.mockResolvedValue(catalog);
+    api.marketplaces.browse.mockResolvedValue({ listings: catalog, incompleteSources: [] });
 
     renderWithProviders(<AddonsView />);
     fireEvent.click(screen.getByRole("tab", { name: "Discover" }));
@@ -178,14 +178,14 @@ describe("Add-ons: discover and sources", () => {
     expect(within(category).getByRole("option", { name: "Collaboration" })).toBeInTheDocument();
 
     const updatedSentry = { ...sentry, displayName: "Updated Sentry" };
-    api.marketplaces.browse.mockResolvedValueOnce([updatedSentry, docs, notes, partner]);
+    api.marketplaces.browse.mockResolvedValueOnce({ listings: [updatedSentry, docs, notes, partner], incompleteSources: [] });
     fireEvent.click(refresh);
     expect(await screen.findByRole("button", { name: "Updated Sentry details" })).toBeInTheDocument();
     await waitFor(() => expect(refresh).toBeEnabled());
     expect(category).toHaveValue("Monitoring");
     expect(screen.queryByRole("button", { name: "Docs details" })).not.toBeInTheDocument();
 
-    const failedRefresh = Promise.withResolvers<MarketplaceListing[]>();
+    const failedRefresh = Promise.withResolvers<MarketplaceCatalog>();
     api.marketplaces.browse.mockImplementationOnce(() => failedRefresh.promise);
     fireEvent.click(refresh);
     await waitFor(() => expect(api.marketplaces.browse).toHaveBeenCalledTimes(3));
@@ -198,7 +198,7 @@ describe("Add-ons: discover and sources", () => {
     expect(screen.getByRole("button", { name: "Updated Sentry details" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Docs details" })).not.toBeInTheDocument();
 
-    api.marketplaces.browse.mockResolvedValueOnce([{ ...updatedSentry, category: "Reference" }, docs, notes, partner]);
+    api.marketplaces.browse.mockResolvedValueOnce({ listings: [{ ...updatedSentry, category: "Reference" }, docs, notes, partner], incompleteSources: [] });
     fireEvent.click(refresh);
     await waitFor(() => expect(refresh).toBeEnabled());
     expect(category).toHaveValue("");

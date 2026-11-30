@@ -75,7 +75,7 @@ import {
   refreshMarketplaceWithPlugins,
   removeMarketplace,
   setMarketplaceAutoUpdate,
-  listMarketplacePlugins,
+  browseMarketplaceCatalog,
   inspectMarketplacePlugin,
   installMarketplacePlugin,
   type HttpServerSpec,
@@ -866,7 +866,7 @@ export function registerIpcHandlers(options: { controlService?: boolean } = {}):
   handle(IPC.MARKETPLACE_REFRESH, (name) => refreshMarketplaceWithPlugins(name), "marketplace_refresh");
   handle(IPC.MARKETPLACE_REMOVE, async (name) => { await removeMarketplace(name); return ok({ name }); }, "marketplace_remove");
   handle(IPC.MARKETPLACE_SET_AUTO_UPDATE, (name, enabled) => setMarketplaceAutoUpdate(name, enabled));
-  handle(IPC.MARKETPLACE_BROWSE, (query) => listMarketplacePlugins(query));
+  handle(IPC.MARKETPLACE_BROWSE, (query) => browseMarketplaceCatalog(query));
   handle(IPC.MARKETPLACE_INSPECT_PLUGIN, (id) => inspectMarketplacePlugin(id));
   handle(IPC.MARKETPLACE_INSTALL_PLUGIN, (id) => installMarketplacePlugin(id), "plugin_install");
 }

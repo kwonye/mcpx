@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
 import { invalidate } from "../../src/renderer/lib/query";
-import { useNavigation } from "../../src/renderer/shell/navigation";
+import { Dashboard } from "../../src/renderer/App";
+import { NavigationProvider, useNavigation } from "../../src/renderer/shell/navigation";
 import { ProjectsView } from "../../src/renderer/views/projects/ProjectsView";
 import { installApi, renderWithProviders, server, statusReport, type TestApi } from "./helpers";
 
@@ -116,6 +117,107 @@ describe("ProjectsView", () => {
     expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
   });
 
+  it.each([false, true])("retires a vanished Remove target after a complete read (empty: %s)", async (empty) => {
+    renderWithProviders(<ProjectsView />);
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    remove.focus();
+    fireEvent.click(remove);
+    const dialog = screen.getByRole("alertdialog", { name: "Remove web?" });
+    const confirm = within(dialog).getByRole("button", { name: "Remove" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    const refresh = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.status.get.mockReturnValueOnce(refresh.promise);
+    let refreshing!: Promise<unknown>;
+    act(() => { refreshing = invalidate(STATUS_KEY); });
+    expect(dialog).toBeVisible();
+    await act(async () => {
+      refresh.reject(new Error("Fixture refresh failure"));
+      await refreshing;
+    });
+    expect(dialog).toBeVisible();
+
+    api.status.get.mockResolvedValueOnce(statusReport({ projects: undefined }));
+    await act(async () => { await invalidate(STATUS_KEY); });
+    expect(dialog).toBeVisible();
+    confirm.focus();
+
+    const other = { name: "api", path: "/fixture/api" };
+    api.status.get.mockResolvedValueOnce(statusReport({
+      projects: empty ? {} : { [other.path]: other },
+      fetchError: "Fixture token count failure"
+    }));
+    await act(async () => { await invalidate(STATUS_KEY); });
+    const fallback = empty
+      ? screen.getAllByRole("button", { name: "Add project" })[0]
+      : screen.getByRole("searchbox", { name: "Search projects" });
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    fireEvent.click(confirm, { detail: 0 });
+    expect(dialog).not.toBeInTheDocument();
+    expect(fallback).toHaveFocus();
+    expect(api.projects.remove).not.toHaveBeenCalled();
+
+    const restored = { name: "web", path: "/Users/ana/src/web" };
+    api.status.get.mockResolvedValueOnce(statusReport({ projects: { [restored.path]: restored } }));
+    await act(async () => { await invalidate(STATUS_KEY); });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(api.projects.remove).not.toHaveBeenCalled();
+  });
+
+  it("still removes an explicitly confirmed project after a failed refresh", async () => {
+    renderWithProviders(<ProjectsView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Remove web?" });
+    api.status.get.mockRejectedValueOnce(new Error("Fixture refresh failure"));
+    await act(async () => { await invalidate(STATUS_KEY); });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(api.projects.remove).toHaveBeenCalledExactlyOnceWith("/Users/ana/src/web");
+  });
+
+  it("focuses the detail heading only from explicit keyboard activation of a project row", async () => {
+    const projects = Object.fromEntries(Array.from({ length: 30 }, (_, index) => {
+      const name = `project-${String(index).padStart(2, "0")}`;
+      const path = `/fixture/${name}`;
+      return [path, { name, path }];
+    }));
+    api.status.get.mockResolvedValue(statusReport({ projects }));
+    renderWithProviders(<ProjectsView />);
+
+    const second = await screen.findByRole("button", { name: /^project-01,/ });
+    second.focus();
+    fireEvent.keyDown(second, { key: "Enter" });
+    // jsdom does not synthesize the native button click from Enter.
+    fireEvent.click(second, { detail: 0 });
+    const heading = screen.getByRole("heading", { name: "project-01" });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAttribute("tabindex", "-1");
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(heading.parentElement?.nextElementSibling).toBe(remove);
+
+    second.focus();
+    fireEvent.click(second, { detail: 0 });
+    expect(heading).toHaveFocus();
+
+    const third = screen.getByRole("button", { name: /^project-02,/ });
+    third.focus();
+    fireEvent.click(third, { detail: 1 });
+    expect(screen.getByRole("heading", { name: "project-02" })).toBeVisible();
+    expect(third).toHaveFocus();
+
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    fireEvent.change(search, { target: { value: "project-0" } });
+    expect(search).toHaveFocus();
+    const remaining = { ...projects };
+    delete remaining["/fixture/project-02"];
+    api.status.get.mockResolvedValueOnce(statusReport({ projects: remaining }));
+    await act(async () => { await invalidate(STATUS_KEY); });
+    expect(screen.getByRole("heading", { name: "project-00" })).toBeVisible();
+    expect(search).toHaveFocus();
+    for (const write of Object.values(api.projects)) expect(write).not.toHaveBeenCalled();
+  });
+
   it("can add another project even when one is already selected", async () => {
     renderWithProviders(<ProjectsView />);
     expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
@@ -219,6 +321,55 @@ describe("ProjectsView", () => {
     expect(api.plugins.resetProjectOverride).not.toHaveBeenCalled();
   });
 
+  it("opens Installed from a visible globally disabled add-on without writing settings or config", async () => {
+    const restore = Promise.withResolvers<Awaited<ReturnType<TestApi["settings"]["get"]>>>();
+    api.settings.get.mockReturnValueOnce(restore.promise);
+    const components = {};
+    const discovered = { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] };
+    api.plugins.list.mockResolvedValue([
+      { id: "off", name: "Disabled fixture", version: "1", enabled: false, components, discovered },
+      { id: "on", name: "Enabled fixture", version: "1", enabled: true, components, discovered }
+    ]);
+    renderWithProviders(<NavigationProvider initialRoute="projects"><Dashboard /></NavigationProvider>, { navigation: false });
+
+    const addOns = await screen.findByRole("list", { name: "Add-ons in web" });
+    const actionName = "Open Add-ons: Disabled fixture";
+    expect(within(addOns).queryByRole("button", { name: "Open Add-ons: Enabled fixture" })).not.toBeInTheDocument();
+    expect(within(addOns).getByRole("switch", { name: "Enabled fixture in web" })).toBeEnabled();
+    expect(within(addOns).getByRole("switch", { name: "Disabled fixture in web" })).toBeDisabled();
+
+    const search = screen.getByRole("searchbox", { name: "Search projects" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "hidden" } });
+    expect(within(addOns).queryByRole("button", { name: actionName })).not.toBeInTheDocument();
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "web" } });
+    expect(search).toHaveFocus();
+
+    const open = within(addOns).getByRole("button", { name: actionName });
+    open.focus();
+    expect(open).toHaveFocus();
+    // jsdom does not synthesize a button click from Enter.
+    fireEvent.keyDown(open, { key: "Enter" });
+    fireEvent.click(open, { detail: 0 });
+
+    const installed = await screen.findByRole("tab", { name: /^Installed/, selected: true });
+    expect(installed).toHaveFocus();
+    const settings = { activeTab: "servers", autoUpdateEnabled: true, startOnLoginEnabled: true, errorNotificationsEnabled: true };
+    await act(async () => { restore.resolve(settings); });
+    expect(installed).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: /^Installed/ })).toHaveTextContent("Disabled fixture");
+    for (const [name, mock] of Object.entries(api.plugins)) {
+      if (name !== "list") expect(mock).not.toHaveBeenCalled();
+    }
+    for (const write of Object.values(api.projects)) expect(write).not.toHaveBeenCalled();
+    expect(api.marketplaces.install).not.toHaveBeenCalled();
+    expect(api.marketplaces.browse).not.toHaveBeenCalled();
+    expect(api.settings.update).not.toHaveBeenCalled();
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    expect(api.telemetry.captureTabViewed).not.toHaveBeenCalled();
+  });
+
   it("resets a plugin override to the default", async () => {
     renderWithProviders(<ProjectsView />);
     const addons = await screen.findByRole("list", { name: "Add-ons in web" });
@@ -272,13 +423,68 @@ describe("ProjectsView", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Add project" }));
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
       expect(search).toHaveValue("");
-      if (switchProject) fireEvent.click(within(list).getByRole("button", { name: /^portal,/ }));
+      expect(screen.getByRole("heading", { name: "api" })).toBeVisible();
+      expect(screen.getByRole("status", { name: "Loading project details" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+      expect(screen.queryAllByRole("switch")).toEqual([]);
+      if (switchProject) {
+        fireEvent.click(within(list).getByRole("button", { name: /^portal,/ }));
+        expect(screen.getByRole("heading", { name: "portal" })).toBeVisible();
+        expect(screen.getByRole("button", { name: "Remove" })).toBeVisible();
+      }
 
       const updated = manyProjects();
       updated.projects = { ...updated.projects, "/Users/ana/src/api": { path: "/Users/ana/src/api", name: "api" } };
       await act(async () => refresh.resolve(updated));
       expect(within(list).getByRole("button", { name: /^api,/ })).toBeVisible();
       expect(screen.getByRole("heading", { name: switchProject ? "portal" : "api" })).toBeVisible();
+      expect(api.projects.remove).not.toHaveBeenCalled();
+      expect(api.projects.setServerEnabled).not.toHaveBeenCalled();
+    });
+
+    it("keeps the added selection when leaving Projects during a stale refresh", async () => {
+      api.settings.get.mockResolvedValue({
+        activeTab: "projects", autoUpdateEnabled: true, startOnLoginEnabled: true, errorNotificationsEnabled: true
+      });
+      function Routes() {
+        const { route, go } = useNavigation();
+        return (
+          <>
+            <button onClick={() => go("servers")}>Leave Projects</button>
+            <button onClick={() => go("projects")}>Return to Projects</button>
+            {route === "projects" && <ProjectsView />}
+          </>
+        );
+      }
+      renderWithProviders(<NavigationProvider initialRoute="projects"><Routes /></NavigationProvider>, { navigation: false });
+      fireEvent.click(await screen.findByRole("button", { name: "Add project" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Choose…" }));
+      await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("api"));
+      const refresh = Promise.withResolvers<ReturnType<typeof statusReport>>();
+      api.status.get.mockReturnValueOnce(refresh.promise);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add project" }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole("button", { name: "Leave Projects" }));
+      const back = screen.getByRole("button", { name: "Return to Projects" });
+      back.focus();
+      fireEvent.click(back, { detail: 0 });
+      expect(screen.getByRole("heading", { name: "api" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+      await act(async () => { refresh.resolve(manyProjects()); });
+      expect(screen.getByText("Project details unavailable")).toBeVisible();
+      expect(back).toHaveFocus();
+
+      const updated = manyProjects();
+      const path = "/Users/ana/src/api";
+      updated.projects = { ...updated.projects, [path]: { path, name: "api" } };
+      api.status.get.mockResolvedValueOnce(updated);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByRole("list", { name: "Servers in api" });
+      expect(screen.getByRole("button", { name: "Remove" })).toBeVisible();
+      expect(api.projects.add).toHaveBeenCalledExactlyOnceWith(path, "api");
+      expect(api.projects.remove).not.toHaveBeenCalled();
     });
 
     it("keeps the filter after a failed Add and cancellation", async () => {

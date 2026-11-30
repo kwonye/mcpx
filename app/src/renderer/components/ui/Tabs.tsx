@@ -12,6 +12,7 @@ interface TabsProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   label: string;
+  autoFocusTab?: T;
   /** Extra controls aligned to the right of the tab strip. */
   trailing?: ReactNode;
   /** Content of the selected tab; rendered inside the matching role="tabpanel". */
@@ -19,7 +20,7 @@ interface TabsProps<T extends string> {
 }
 
 /** WAI-ARIA tabs with roving focus and manual activation (Enter/Space). */
-export function Tabs<T extends string>({ items, value, onChange, label, trailing, children }: TabsProps<T>) {
+export function Tabs<T extends string>({ items, value, onChange, label, autoFocusTab, trailing, children }: TabsProps<T>) {
   const baseId = useId();
   const refs = useRef(new Map<T, HTMLButtonElement>());
   const [focusedTab, setFocusedTab] = useState<T | null>(null);
@@ -62,6 +63,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, trailing
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel-${item.id}`}
                 tabIndex={item.id === (focusedTab ?? value) ? 0 : -1}
+                autoFocus={item.id === autoFocusTab}
                 className="ui-tabs__tab"
                 onFocus={() => setFocusedTab(item.id)}
                 onKeyDown={(event) => onKeyDown(event, index)}

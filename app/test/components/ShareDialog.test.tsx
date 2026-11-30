@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ShareImportResult } from "../../src/shared/ipc-contract";
 import { ShareDialog } from "../../src/renderer/views/addons/ShareDialog";
@@ -22,6 +22,104 @@ describe("ShareDialog", () => {
 
   beforeEach(() => {
     api = installApi();
+  });
+
+  describe("WS-31 import focus", () => {
+    beforeEach(() => {
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      api.app.selectDirectory.mockResolvedValueOnce(folderA);
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    function activate(name: string | RegExp) {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      fireEvent.click(button, { detail: 0 });
+    }
+
+    it("focuses the empty review heading and keeps Tab wrapping in the dialog", async () => {
+      api.share.import.mockResolvedValueOnce(preview());
+      render(<><button>Dashboard control</button><ShareDialog open onClose={() => {}} /></>);
+
+      activate(/^Import from a folder/);
+      const review = within(await screen.findByRole("dialog", { name: "Review import" }));
+      expect.soft(review.getByRole("heading", { name: "Review import" })).toHaveFocus();
+      const close = review.getByRole("button", { name: "Close" });
+      const confirm = review.getByRole("button", { name: "Import" });
+      confirm.focus();
+      expect(fireEvent.keyDown(confirm, { key: "Tab" })).toBe(false);
+      expect(close).toHaveFocus();
+      expect(fireEvent.keyDown(close, { key: "Tab", shiftKey: true })).toBe(false);
+      expect(confirm).toHaveFocus();
+      expect(api.share.import).toHaveBeenCalledExactlyOnceWith(folderA, lockedPreview);
+      expect(api.share.export).not.toHaveBeenCalled();
+    });
+
+    it("returns from Back to the import choice without confirming", async () => {
+      api.share.import.mockResolvedValueOnce(preview());
+      render(<ShareDialog open onClose={() => {}} />);
+
+      activate(/^Import from a folder/);
+      await screen.findByRole("dialog", { name: "Review import" });
+      activate("Back");
+      expect.soft(screen.getByRole("button", { name: /^Import from a folder/ })).toHaveFocus();
+      expect(api.share.import).toHaveBeenCalledExactlyOnceWith(folderA, lockedPreview);
+    });
+
+    it("focuses Done only after explicit confirmation succeeds in the mock", async () => {
+      const confirmation = Promise.withResolvers<ShareImportResult>();
+      api.share.import.mockResolvedValueOnce(preview()).mockImplementationOnce(() => confirmation.promise);
+      render(<ShareDialog open onClose={() => {}} />);
+
+      activate(/^Import from a folder/);
+      await screen.findByRole("dialog", { name: "Review import" });
+      expect(api.share.import).toHaveBeenCalledExactlyOnceWith(folderA, lockedPreview);
+      activate("Import");
+      expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
+      await act(async () => confirmation.resolve(preview({ importedSkills: ["fixture-skill"] })));
+      expect.soft(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+      expect(api.share.import.mock.calls).toEqual([
+        [folderA, lockedPreview], [folderA, { locked: true, inputs: {} }]
+      ]);
+    });
+
+    it.each(["inactive", "focus moved", "focus moved then blurred", "unmounted"] as const)(
+      "leaves focus alone when the pending preview completes with the dialog %s",
+      async (condition) => {
+        const result = Promise.withResolvers<ShareImportResult>();
+        api.share.import.mockImplementationOnce(() => result.promise);
+        const onClose = () => {};
+        const renderFixture = (open: boolean) => <><button>Outside</button><ShareDialog open={open} onClose={onClose} /></>;
+        const { rerender } = render(renderFixture(true));
+        activate(/^Import from a folder/);
+        await waitFor(() => expect(api.share.import).toHaveBeenCalledExactlyOnceWith(folderA, lockedPreview));
+
+        const outside = screen.getByRole("button", { name: "Outside" });
+        if (condition === "inactive") vi.mocked(document.hasFocus).mockReturnValue(false);
+        if (condition === "unmounted") rerender(renderFixture(false));
+        if (condition !== "inactive") outside.focus();
+        if (condition === "focus moved then blurred") outside.blur();
+        await act(async () => result.resolve(preview()));
+
+        if (condition === "unmounted") expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        else expect(screen.getByRole("heading", { name: "Review import" })).not.toHaveFocus();
+        if (condition === "focus moved" || condition === "unmounted") expect(outside).toHaveFocus();
+        else expect(document.body).toHaveFocus();
+        expect(api.share.import).toHaveBeenCalledExactlyOnceWith(folderA, lockedPreview);
+      }
+    );
+
+    it.each(["cancelled", "failed"] as const)("stays on the choice after a %s preview attempt", async (outcome) => {
+      if (outcome === "cancelled") api.app.selectDirectory.mockReset().mockResolvedValueOnce(null);
+      else api.share.import.mockRejectedValueOnce(new Error("Fixture preview failed"));
+      render(<ShareDialog open onClose={() => {}} />);
+
+      activate(/^Import from a folder/);
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Import from a folder/ })).toBeEnabled());
+      expect(screen.getByRole("dialog", { name: "Import or export your environment" })).toBeInTheDocument();
+      expect(api.share.import.mock.calls).toEqual(outcome === "cancelled" ? [] : [[folderA, lockedPreview]]);
+    });
   });
 
   it("#28 scopes values and validation to the current locked folder review", async () => {

@@ -14,8 +14,8 @@ describe.each([
     unavailable: "Gateway unavailable",
     running: "Gateway running",
     stopped: "Gateway stopped",
-    start: "Start",
-    stop: "Stop"
+    start: "Start gateway",
+    stop: "Stop gateway"
   },
   {
     surface: "popover",

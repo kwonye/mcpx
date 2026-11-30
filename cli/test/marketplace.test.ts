@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { addMarketplace, inspectMarketplacePlugin, installMarketplacePlugin, listMarketplacePlugins, listMarketplaces, removeMarketplace, refreshMarketplaceWithPlugins, updateMarketplaceInstalledPlugin } from "../src/core/marketplace.js";
-import { loadConfig } from "../src/core/config.js";
+import { addMarketplace, browseMarketplaceCatalog, inspectMarketplacePlugin, installMarketplacePlugin, listMarketplacePlugins, listMarketplaces, removeMarketplace, refreshMarketplaceWithPlugins, updateMarketplaceInstalledPlugin } from "../src/core/marketplace.js";
+import { loadConfig, saveConfig } from "../src/core/config.js";
+import { getMarketplaceCacheRoot } from "../src/core/paths.js";
+import type { ManagedMarketplace } from "../src/types.js";
 import { PluginCache } from "../src/core/plugin-cache.js";
 import { PluginManager, pinPlugin, unpinPlugin, rollbackPlugin, disablePlugin, enablePlugin, uninstallPlugin } from "../src/core/plugin-manager.js";
 import { runMarketplaceAutoUpdate } from "../src/core/marketplace-updater.js";
@@ -36,6 +39,33 @@ describe("plugin marketplaces", () => {
     expect(marketplaces.map(entry => entry.name)).toContain("cursor-plugins");
     expect(marketplaces.every((entry) => entry.builtIn && !entry.autoUpdate)).toBe(true);
     expect(marketplaces.every((entry) => entry.sourceType === "github")).toBe(true);
+  });
+
+  it("distinguishes complete empty sources from incomplete catalog reads", async () => {
+    const env = setupTempEnv("mcpx-marketplace-completeness-");
+    cleanups.push(env.restore);
+    process.env.MCPX_NO_UPDATE = "1";
+    const empty: ManagedMarketplace = {
+      name: "empty", displayName: "Empty", source: "/fixture/empty", sourceType: "local",
+      addedAt: "", builtIn: false, autoUpdate: false, status: "ready", resolvedRevision: "fixture"
+    };
+    const missing = { ...empty, name: "missing", source: "/fixture/missing" };
+    const stale: ManagedMarketplace = { ...empty, name: "stale", source: "/fixture/stale", status: "stale" };
+    for (const source of [empty, stale]) {
+      const key = createHash("sha256").update(source.source).digest("hex").slice(0, 20);
+      writeJson(path.join(getMarketplaceCacheRoot(), key, "fixture", ".claude-plugin", "marketplace.json"), {
+        name: source.name, plugins: []
+      });
+    }
+    const config = loadConfig();
+    config.marketplaces = { ...config.marketplaces, empty, missing, stale };
+    saveConfig(config);
+
+    const catalog = await browseMarketplaceCatalog();
+    expect(catalog.listings).toEqual([]);
+    expect(catalog.incompleteSources).toEqual(expect.arrayContaining(["missing", "stale", "openai-curated"]));
+    expect(catalog.incompleteSources).not.toContain("empty");
+    expect(await listMarketplacePlugins()).toEqual([]);
   });
 
   it("adds and installs a Claude marketplace plugin with provenance", async () => {

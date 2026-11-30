@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type {
   ManagedMarketplace,
+  MarketplaceCatalog,
   MarketplaceFormat,
   MarketplaceListing,
   MarketplacePluginDetail,
@@ -466,13 +467,21 @@ export async function removeMarketplace(name: string): Promise<void> {
 }
 
 export async function listMarketplacePlugins(query?: string): Promise<MarketplaceListing[]> {
+  return (await browseMarketplaceCatalog(query)).listings;
+}
+
+export async function browseMarketplaceCatalog(query?: string): Promise<MarketplaceCatalog> {
   const initial = await listMarketplaces();
   await Promise.all(initial.map(marketplace => ensureReady(marketplace)));
   const config = loadConfig();
   const needle = query?.trim().toLowerCase();
   const listings: MarketplaceListing[] = [];
+  const incompleteSources: string[] = [];
   for (const marketplace of Object.values(config.marketplaces ?? {})) {
-    if (!marketplace.resolvedRevision) continue;
+    if (!marketplace.resolvedRevision) {
+      incompleteSources.push(marketplace.name);
+      continue;
+    }
     try {
       const catalog = marketplaceSnapshot(marketplace);
       for (const entry of catalog.entries) {
@@ -481,11 +490,13 @@ export async function listMarketplacePlugins(query?: string): Promise<Marketplac
           listings.push(listing);
         }
       }
+      if (marketplace.status !== "ready") incompleteSources.push(marketplace.name);
     } catch {
-      // Preserve other marketplaces when one cached catalog is invalid.
+      incompleteSources.push(marketplace.name);
     }
   }
-  return listings.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.marketplace.localeCompare(b.marketplace));
+  listings.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.marketplace.localeCompare(b.marketplace));
+  return { listings, incompleteSources };
 }
 
 export async function inspectMarketplacePlugin(id: string): Promise<MarketplacePluginDetail> {

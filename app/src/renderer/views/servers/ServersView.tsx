@@ -83,6 +83,7 @@ export function ServersView() {
           projects={status.data?.projects}
           loading={status.loading || status.fetching}
           loadError={loadError}
+          tokensLoadFailed={gatewayRunning && tokens.error != null}
           onEdit={(server) => setEditing(server.name)}
           onRemove={setRemoving}
         />

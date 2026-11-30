@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { SettingsView } from "../../src/renderer/views/settings/SettingsView";
 import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
-import { invalidate } from "../../src/renderer/lib/query";
+import { getQueryData, invalidate } from "../../src/renderer/lib/query";
 import { TELEMETRY_KEY } from "../../src/renderer/shell/FirstRunNotice";
 import { installApi, renderWithProviders, statusReport, telemetryStatus, type TestApi } from "./helpers";
 
@@ -44,6 +44,183 @@ describe("SettingsView", () => {
     await waitFor(() => expect(api.telemetry.updatePreferences).toHaveBeenCalledWith({ errorReportingEnabled: false }));
     fireEvent.click(screen.getByRole("button", { name: "Reset ID" }));
     expect(await screen.findByText("Anonymous ID reset")).toBeInTheDocument();
+  });
+
+  it.each([false, true])("settles a rejected privacy write using reconciliation (read succeeds: %s)", async (readSucceeds) => {
+    const save = Promise.withResolvers<object>();
+    const read = Promise.withResolvers<ReturnType<typeof telemetryStatus>>();
+    const confirmed = { ...telemetryStatus(), errorReportingEnabled: false };
+    api.telemetry.status.mockResolvedValueOnce(confirmed).mockReturnValueOnce(read.promise);
+    api.telemetry.updatePreferences.mockReturnValueOnce(save.promise);
+    renderWithProviders(<SettingsView />);
+    const usage = await screen.findByRole("switch", { name: "Anonymous usage analytics" });
+    const crash = screen.getByRole("switch", { name: "Crash reports" });
+    usage.focus();
+    fireEvent.click(usage);
+    expect(usage).not.toBeChecked();
+    fireEvent.click(crash);
+    expect(api.telemetry.updatePreferences).toHaveBeenCalledExactlyOnceWith({ usageAnalyticsEnabled: false });
+
+    await act(async () => { save.reject(new Error("Synthetic preference write failure")); });
+    const actual = { ...confirmed, usageAnalyticsEnabled: false, usageActive: false };
+    await act(async () => {
+      if (readSucceeds) read.resolve(actual);
+      else read.reject(new Error("Synthetic status read failure"));
+    });
+
+    expect(await screen.findByText("Synthetic preference write failure")).toBeInTheDocument();
+    expect(usage).toHaveFocus();
+    expect(usage).toBeEnabled();
+    expect(usage).not.toHaveAttribute("aria-busy");
+    expect(usage).toHaveAttribute("aria-checked", String(!readSucceeds));
+    expect(crash).not.toBeChecked();
+    expect(getQueryData(TELEMETRY_KEY)).toEqual(readSucceeds ? actual : confirmed);
+    expect(api.telemetry.status).toHaveBeenCalledTimes(2);
+    expect(api.telemetry.updatePreferences).toHaveBeenCalledTimes(1);
+    expect(api.telemetry.acknowledge).not.toHaveBeenCalled();
+    expect(api.telemetry.resetId).not.toHaveBeenCalled();
+  });
+
+  it("rolls back only the failed field when saves after remount share a reconciliation read", async () => {
+    const first = Promise.withResolvers<object>();
+    const second = Promise.withResolvers<object>();
+    const read = Promise.withResolvers<ReturnType<typeof telemetryStatus>>();
+    const confirmed = { ...telemetryStatus(), installationId: "fixture-id" };
+    api.telemetry.status.mockResolvedValueOnce(confirmed).mockReturnValueOnce(read.promise);
+    api.telemetry.updatePreferences.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const original = renderWithProviders(<SettingsView />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Anonymous usage analytics" }));
+    original.unmount();
+    renderWithProviders(<SettingsView />);
+    const usage = screen.getByRole("switch", { name: "Anonymous usage analytics" });
+    const crash = screen.getByRole("switch", { name: "Crash reports" });
+    fireEvent.click(crash);
+    expect(crash).not.toBeChecked();
+
+    await act(async () => { first.reject(new Error("Synthetic usage write failure")); });
+    expect(usage).toBeChecked();
+    expect(crash).not.toBeChecked();
+    expect(crash).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => { second.resolve({}); });
+    expect(api.telemetry.status).toHaveBeenCalledTimes(2);
+    await act(async () => { read.reject(new Error("Synthetic status read failure")); });
+    expect(getQueryData(TELEMETRY_KEY)).toEqual({ ...confirmed, errorReportingEnabled: false });
+    expect(api.telemetry.updatePreferences.mock.calls).toEqual([
+      [{ usageAnalyticsEnabled: false }],
+      [{ errorReportingEnabled: false }]
+    ]);
+  });
+
+  it("keeps a newer status that confirms the same value as the optimistic switch", async () => {
+    const save = Promise.withResolvers<object>();
+    const actual = { ...telemetryStatus(false), usageAnalyticsEnabled: false, blockedReason: "environment" };
+    api.telemetry.status.mockResolvedValueOnce(telemetryStatus()).mockResolvedValueOnce(actual)
+      .mockRejectedValueOnce(new Error("Synthetic reconciliation failure"));
+    api.telemetry.updatePreferences.mockReturnValueOnce(save.promise);
+    renderWithProviders(<SettingsView />);
+    const usage = await screen.findByRole("switch", { name: "Anonymous usage analytics" });
+    fireEvent.click(usage);
+    await act(async () => { await invalidate(TELEMETRY_KEY); });
+    await act(async () => { save.reject(new Error("Synthetic preference write failure")); });
+
+    expect(usage).not.toBeChecked();
+    expect(usage).toBeDisabled();
+    expect(getQueryData(TELEMETRY_KEY)).toEqual(actual);
+    expect(api.telemetry.status).toHaveBeenCalledTimes(3);
+    expect(api.telemetry.updatePreferences).toHaveBeenCalledExactlyOnceWith({ usageAnalyticsEnabled: false });
+  });
+
+  it.each([false, true])("keeps the latest optimistic value during an older write (older succeeds: %s)", async (olderSucceeds) => {
+    const first = Promise.withResolvers<object>();
+    const second = Promise.withResolvers<object>();
+    const latest = Promise.withResolvers<object>();
+    api.telemetry.status.mockResolvedValueOnce(telemetryStatus()).mockRejectedValue(new Error("Synthetic status read failure"));
+    api.telemetry.updatePreferences.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(latest.promise);
+
+    const name = "Anonymous usage analytics";
+    const original = renderWithProviders(<SettingsView />);
+    fireEvent.click(await screen.findByRole("switch", { name }));
+    original.unmount();
+    const remounted = renderWithProviders(<SettingsView />);
+    fireEvent.click(screen.getByRole("switch", { name }));
+    remounted.unmount();
+    renderWithProviders(<SettingsView />);
+    const usage = screen.getByRole("switch", { name });
+    fireEvent.click(usage);
+    expect(usage).not.toBeChecked();
+
+    await act(async () => {
+      if (olderSucceeds) first.resolve({});
+      else first.reject(new Error("Synthetic first write failure"));
+    });
+    await act(async () => { second.reject(new Error("Synthetic second write failure")); });
+    expect(usage).not.toBeChecked();
+    expect(usage).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => { latest.reject(new Error("Synthetic latest write failure")); });
+    expect(usage).toHaveAttribute("aria-checked", String(!olderSucceeds));
+    expect(usage).not.toHaveAttribute("aria-busy");
+    expect(api.telemetry.updatePreferences.mock.calls).toEqual([
+      [{ usageAnalyticsEnabled: false }],
+      [{ usageAnalyticsEnabled: true }],
+      [{ usageAnalyticsEnabled: false }]
+    ]);
+  });
+
+  it.each([
+    { newerFirst: true, sharedRead: false, readSucceeds: false },
+    { newerFirst: false, sharedRead: false, readSucceeds: false },
+    { newerFirst: true, sharedRead: true, readSucceeds: false },
+    { newerFirst: true, sharedRead: true, readSucceeds: true }
+  ])("reconciles remounted privacy writes ($newerFirst, $sharedRead, $readSucceeds)", async ({ newerFirst, sharedRead, readSucceeds }) => {
+    const older = Promise.withResolvers<object>();
+    const newer = Promise.withResolvers<object>();
+    const firstRead = Promise.withResolvers<ReturnType<typeof telemetryStatus>>();
+    const secondRead = Promise.withResolvers<ReturnType<typeof telemetryStatus>>();
+    const confirmed = { ...telemetryStatus(), usageAnalyticsEnabled: false, usageActive: false };
+    const actual = { ...confirmed, errorReportingEnabled: false, errorsActive: false, installationId: "fixture-id" };
+    api.telemetry.status.mockResolvedValueOnce(confirmed).mockReturnValueOnce(firstRead.promise).mockReturnValueOnce(secondRead.promise);
+    api.telemetry.updatePreferences.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+
+    const name = "Anonymous usage analytics";
+    const original = renderWithProviders(<SettingsView />);
+    const initial = await screen.findByRole("switch", { name });
+    expect(initial).not.toBeChecked();
+    fireEvent.click(initial);
+    expect(initial).toBeChecked();
+    original.unmount();
+    renderWithProviders(<SettingsView />);
+    const usage = screen.getByRole("switch", { name });
+    fireEvent.click(usage);
+    expect(usage).not.toBeChecked();
+
+    const rejectWrite = () => newer.reject(new Error("Synthetic newer write failure"));
+    const confirmWrite = () => older.resolve({});
+    await act(async () => { (newerFirst ? rejectWrite : confirmWrite)(); });
+    expect(usage).not.toBeChecked();
+    if (!sharedRead) {
+      await act(async () => { firstRead.reject(new Error("Synthetic first read failure")); });
+      expect(usage).not.toBeChecked();
+    }
+    await act(async () => { (newerFirst ? confirmWrite : rejectWrite)(); });
+    await act(async () => {
+      if (readSucceeds) firstRead.resolve(actual);
+      else (sharedRead ? firstRead : secondRead).reject(new Error("Synthetic reconciliation failure"));
+    });
+
+    expect(await screen.findByText("Synthetic newer write failure")).toBeInTheDocument();
+    expect(usage).toHaveAttribute("aria-checked", String(!readSucceeds));
+    expect(getQueryData(TELEMETRY_KEY)).toEqual(readSucceeds ? actual : { ...confirmed, usageAnalyticsEnabled: true });
+    expect(api.telemetry.status).toHaveBeenCalledTimes(sharedRead ? 2 : 3);
+    expect(api.telemetry.updatePreferences.mock.calls).toEqual([
+      [{ usageAnalyticsEnabled: true }],
+      [{ usageAnalyticsEnabled: false }]
+    ]);
+    expect(api.telemetry.acknowledge).not.toHaveBeenCalled();
+    expect(api.telemetry.resetId).not.toHaveBeenCalled();
+    expect(api.telemetry.captureTabViewed).not.toHaveBeenCalled();
   });
 
   it("explains when diagnostics are disabled by the environment", async () => {

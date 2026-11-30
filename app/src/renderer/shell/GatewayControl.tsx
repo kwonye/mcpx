@@ -56,7 +56,13 @@ export function GatewayControl({ compact = false }: { compact?: boolean }) {
             onClick={() => void toggle.run()}
           />
         ) : (
-          <Button size="sm" variant="ghost" loading={toggle.pending} onClick={() => void toggle.run()}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={running ? "Stop gateway" : "Start gateway"}
+            loading={toggle.pending}
+            onClick={() => void toggle.run()}
+          >
             {running ? "Stop" : "Start"}
           </Button>
         ))}

@@ -15,7 +15,7 @@ import type {
   SyncMode,
   ManagedMarketplace,
   ManagedPlugin,
-  MarketplaceListing,
+  MarketplaceCatalog,
   MarketplacePluginDetail,
   OAuthSupport,
   PluginComponent,
@@ -254,7 +254,7 @@ export interface IpcContract {
   [IPC.MARKETPLACE_REFRESH]: [[name: string], MarketplaceRefreshResult];
   [IPC.MARKETPLACE_REMOVE]: [[name: string], Ok<{ name: string }>];
   [IPC.MARKETPLACE_SET_AUTO_UPDATE]: [[name: string, enabled: boolean], ManagedMarketplace];
-  [IPC.MARKETPLACE_BROWSE]: [[query?: string], MarketplaceListing[]];
+  [IPC.MARKETPLACE_BROWSE]: [[query?: string], MarketplaceCatalog];
   [IPC.MARKETPLACE_INSPECT_PLUGIN]: [[id: string], MarketplacePluginDetail];
   [IPC.MARKETPLACE_INSTALL_PLUGIN]: [[id: string], ManagedPlugin];
 }

@@ -11,16 +11,24 @@ export type Intent =
   | { type: "find-existing" }
   | { type: "sign-in"; serverName: string };
 
+interface ProjectSelection {
+  path: string;
+  pendingName?: string;
+}
+
 interface NavigationState {
   route: Route;
   /** Selected server (Servers detail page), if any. */
   serverName: string | null;
   /** Selected project (Projects detail), if any. */
-  projectPath: string | null;
+  projectSelection: ProjectSelection | null;
+  focusInstalledAddons: boolean;
   intent: Intent | null;
   go: (route: Route) => void;
   openServer: (name: string | null) => void;
-  openProject: (path: string | null) => void;
+  openProject: (path: string | null, pendingName?: string) => void;
+  confirmProject: (path: string) => void;
+  openInstalledAddons: () => void;
   request: (intent: Intent) => void;
   clearIntent: () => void;
 }
@@ -46,7 +54,8 @@ export function parseNavigation(value: unknown): { route: Route; intent: Intent 
 export function NavigationProvider({ children, initialRoute = "servers" }: { children: ReactNode; initialRoute?: Route }) {
   const [route, setRoute] = useState<Route>(initialRoute);
   const [serverName, setServerName] = useState<string | null>(null);
-  const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [projectSelection, setProjectSelection] = useState<ProjectSelection | null>(null);
+  const [focusInstalledAddons, setFocusInstalledAddons] = useState(false);
   const [intent, setIntent] = useState<Intent | null>(null);
   const navigated = useRef(false);
 
@@ -54,6 +63,7 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
     navigated.current = true;
     setRoute(next);
     setServerName(selectedServer);
+    setFocusInstalledAddons(false);
     const telemetryTab = TELEMETRY_TABS[next];
     if (telemetryTab) void api().telemetry.captureTabViewed(telemetryTab).catch(() => {});
     void api().settings.update({ activeTab: ROUTE_TO_TAB[next] }).catch(() => {});
@@ -82,7 +92,8 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
   const value = useMemo<NavigationState>(() => ({
     route,
     serverName,
-    projectPath,
+    projectSelection,
+    focusInstalledAddons,
     intent,
     go,
     openServer: (name) => {
@@ -90,10 +101,19 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
       if (route !== "servers") go("servers", name);
       else setServerName(name);
     },
-    openProject: (path) => setProjectPath(path),
+    openProject: (path, pendingName) => setProjectSelection(path === null ? null : { path, pendingName }),
+    confirmProject: (path) => setProjectSelection((current) =>
+      current?.path === path && current.pendingName !== undefined ? { path } : current
+    ),
+    openInstalledAddons: () => {
+      navigated.current = true;
+      setRoute("addons");
+      setServerName(null);
+      setFocusInstalledAddons(true);
+    },
     request: (next) => setIntent(next),
     clearIntent: () => setIntent(null)
-  }), [route, serverName, projectPath, intent, go]);
+  }), [route, serverName, projectSelection, focusInstalledAddons, intent, go]);
 
   return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>;
 }

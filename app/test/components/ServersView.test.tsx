@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Dashboard } from "../../src/renderer/App";
-import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
+import { STATUS_KEY, TOKENS_KEY } from "../../src/renderer/hooks/useServers";
 import { invalidate } from "../../src/renderer/lib/query";
 import { useNavigation } from "../../src/renderer/shell/navigation";
 import { ServersView } from "../../src/renderer/views/servers/ServersView";
@@ -311,11 +311,128 @@ describe("ServersView", () => {
     expect(connection.queryByText("Arguments")).not.toBeInTheDocument();
   });
 
+  it.each([12, 980, 34_567, 0])("M27 shows the exact measured context cost of %s tokens", async (total) => {
+    const tools = total === 0 ? 0 : 2;
+    const resources = total === 0 ? 0 : 1;
+    api.status.tokenCounts.mockResolvedValue({
+      gatewayRunning: true,
+      counts: { github: { total, tools, resources, prompts: 0 } },
+      totalGlobalTokens: total,
+      totalProjectTokens: {}
+    });
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    const breakdown = total === 0 ? "0 tools, 0 resources, 0 prompts" : "2 tools, 1 resource, 0 prompts";
+    expect(await connection.findByText(`${total.toLocaleString()} tokens · ${breakdown}`)).toBeInTheDocument();
+  });
+
+  it.each([
+    { measurement: "missing", counts: {}, explanation: "Shown once the gateway has connected." },
+    { measurement: "invalid", counts: { github: { total: Infinity, tools: 0, resources: 0, prompts: 0 } }, explanation: "Shown once the gateway has connected." },
+    { measurement: "failed", counts: { github: { total: 0, tools: 0, resources: 0, prompts: 0, error: "fixture error" } }, explanation: "Available once the server connects." },
+    { measurement: "partial", counts: { github: { total: 12, tools: 2, resources: 0, prompts: 0, error: "fixture error" } }, explanation: "Available once the server connects." }
+  ])("M27 explains a $measurement context cost", async ({ counts, explanation }) => {
+    api.status.tokenCounts.mockResolvedValue({ gatewayRunning: true, counts, totalGlobalTokens: 0, totalProjectTokens: {} });
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    expect(await connection.findByText(explanation)).toBeInTheDocument();
+    expect(connection.queryByText(/tokens ·/)).not.toBeInTheDocument();
+  });
+
+  it("M27 marks a cached context cost last loaded until the token query recovers", async () => {
+    api.status.tokenCounts.mockResolvedValue({
+      gatewayRunning: true,
+      counts: { github: { total: 980, tools: 2, resources: 1, prompts: 0 } },
+      totalGlobalTokens: 980,
+      totalProjectTokens: {}
+    });
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    const original = "980 tokens · 2 tools, 1 resource, 0 prompts";
+    const lastLoaded = `${original} · Last loaded`;
+    expect(await connection.findByText(original)).toBeInTheDocument();
+
+    const diagnostic = "fixture-token-refresh-marker";
+    api.status.tokenCounts.mockRejectedValueOnce(new Error(diagnostic));
+    await act(async () => { await invalidate(TOKENS_KEY); });
+    expect(connection.getByText(lastLoaded)).toBeInTheDocument();
+    expect(connection.queryByText(original)).not.toBeInTheDocument();
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText(diagnostic, { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+
+    api.status.tokenCounts.mockResolvedValueOnce({
+      gatewayRunning: true,
+      counts: { github: { total: 0, tools: 0, resources: 0, prompts: 0 } },
+      totalGlobalTokens: 0,
+      totalProjectTokens: {}
+    });
+    await act(async () => { await invalidate(TOKENS_KEY); });
+    expect(connection.getByText("0 tokens · 0 tools, 0 resources, 0 prompts")).toBeInTheDocument();
+    expect(connection.queryByText(/980|Last loaded/)).not.toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(1);
+    expect(api.status.tokenCounts).toHaveBeenCalledTimes(3);
+  });
+
+  it("M27 shows context cost unavailable when the initial token query fails", async () => {
+    const diagnostic = "fixture-initial-token-marker";
+    api.status.tokenCounts.mockRejectedValueOnce(new Error(diagnostic));
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    expect(await connection.findByText("Context cost unavailable.")).toBeInTheDocument();
+    expect(connection.queryByText(/tokens ·|Last loaded/)).not.toBeInTheDocument();
+    expect(screen.queryByText(diagnostic, { exact: false })).not.toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(1);
+    expect(api.status.tokenCounts).toHaveBeenCalledTimes(1);
+  });
+
+  const failedMapping = {
+    clientId: "vscode@fixture-client-marker",
+    managed: true,
+    status: "ERROR",
+    message: "fixture-message-marker",
+    configPath: "/fixture-path-marker"
+  };
+
+  it.each([false, true])("M26 counts unique managed failures with a successful mapping present: %s", async (synced) => {
+    const clients = [
+      failedMapping,
+      { ...failedMapping, message: "another-fixture-marker" },
+      { clientId: "cursor", managed: false, status: "ERROR" },
+      { clientId: "codex", managed: true, status: "SKIPPED" },
+      { clientId: "kiro", managed: true, status: "UNSUPPORTED_HTTP" },
+      ...(synced ? [
+        { clientId: "claude", managed: true, status: "SYNCED" },
+        { ...failedMapping, clientId: "cursor@fixture-second-client-marker" }
+      ] : [])
+    ];
+    api.status.get.mockResolvedValue(statusReport({ servers: [server("github", { clients })] }));
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const section = screen.getByRole("region", { name: "Used by" });
+    const usedBy = within(section);
+    expect(usedBy.getByText(synced ? "2 apps failed to sync." : "1 app failed to sync.")).toBeInTheDocument();
+    expect(usedBy.queryByText(/No apps yet/)).not.toBeInTheDocument();
+    if (synced) {
+      expect(usedBy.getByText("Claude Code")).toBeInTheDocument();
+      expect(usedBy.queryByRole("button", { name: "Open Clients" })).not.toBeInTheDocument();
+    } else {
+      expect(usedBy.getByRole("button", { name: "Open Clients" })).toBeInTheDocument();
+    }
+    expect(section).not.toHaveTextContent(/fixture-.*-marker/);
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("SRV-06 offers Clients navigation in the empty Used by section when enabled is %s", async (enabled) => {
     api.status.get.mockResolvedValue(statusReport({ servers: [server("github", { enabled, clients: [] })] }));
     renderWithProviders(<Dashboard />);
     fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
     const usedBy = within(screen.getByRole("region", { name: "Used by" }));
+    expect(usedBy.queryByText(/failed to sync/)).not.toBeInTheDocument();
     if (enabled) {
       fireEvent.click(usedBy.getByRole("button", { name: "Open Clients" }));
       expect(await screen.findByRole("heading", { name: "Clients", level: 1 })).toBeInTheDocument();

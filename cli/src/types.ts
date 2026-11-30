@@ -377,6 +377,11 @@ export interface MarketplaceListing {
   compatibilityError?: string;
 }
 
+export interface MarketplaceCatalog {
+  listings: MarketplaceListing[];
+  incompleteSources: string[];
+}
+
 export interface MarketplacePluginDetail extends MarketplaceListing {
   manifest: PluginManifest | null;
   discovered: DiscoveredComponents;

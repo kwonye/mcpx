@@ -125,7 +125,7 @@ export function createApi() {
     },
     marketplaces: {
       list: vi.fn(async () => []), add: vi.fn(async () => ({ displayName: "Team" })), refresh: vi.fn(async () => ({ updated: [], errors: [] })), remove: vi.fn(async () => ({})),
-      setAutoUpdate: vi.fn(async () => ({})), browse: vi.fn(async () => []), inspect: vi.fn(async () => ({})), install: vi.fn(async () => ({ name: "p" }))
+      setAutoUpdate: vi.fn(async () => ({})), browse: vi.fn(async () => ({ listings: [], incompleteSources: [] })), inspect: vi.fn(async () => ({})), install: vi.fn(async () => ({ name: "p" }))
     }
   };
   return api as typeof api & Record<string, unknown>;

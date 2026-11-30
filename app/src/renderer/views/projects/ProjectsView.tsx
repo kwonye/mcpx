@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { FolderGit2, Plus, Puzzle, RotateCcw, Search, Trash2 } from "lucide-react";
 import type { ManagedPlugin, ProjectConfig } from "@mcpx/core";
 import { Badge, Button, ConfirmDialog, EmptyState, InlineAlert, Input, List, ListRow, Section, SkeletonList, Switch, useToast } from "../../components/ui";
@@ -20,18 +20,44 @@ function matchesProject(project: ProjectConfig, needle: string): boolean {
 
 export function ProjectsView() {
   const { status, servers, tokens } = useServers();
-  const { projectPath, openProject } = useNavigation();
+  const { projectSelection, openProject, confirmProject } = useNavigation();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ProjectConfig | null>(null);
   const [query, setQuery] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const focusProject = useRef<string | null>(null);
 
   const hasStatus = status.data !== undefined;
-  const projects = Object.values(status.data?.projects ?? {}).sort((a, b) => a.name.localeCompare(b.name));
-  const selected = projects.find((project) => project.path === projectPath) ?? projects[0];
+  const inventory = status.data?.projects;
+  const projects = Object.values(inventory ?? {}).sort((a, b) => a.name.localeCompare(b.name));
+  const listedSelection = projects.find((project) => project.path === projectSelection?.path);
+  const pendingProject = projectSelection?.pendingName !== undefined && !listedSelection ? projectSelection : null;
+  const selected = listedSelection ?? (pendingProject ? undefined : projects[0]);
   const needle = query.trim().toLowerCase();
   const visible = needle ? projects.filter((project) => matchesProject(project, needle)) : projects;
+  const removalMatchesFilter = removing !== null && (!needle || matchesProject(removing, needle));
+  const removalTargetVanished = removing !== null && inventory != null && !status.fetching && status.error == null
+    && !projects.some((project) => project.path === removing.path);
+  const showRemoval = removalMatchesFilter && !removalTargetVanished;
+
+  useEffect(() => {
+    if (projectSelection?.pendingName !== undefined && listedSelection) confirmProject(listedSelection.path);
+  }, [confirmProject, listedSelection, projectSelection]);
+
+  useEffect(() => {
+    if (!removalTargetVanished) return;
+    setRemoving(null);
+    if (removalMatchesFilter && !adding) (searchInput.current ?? addButton.current)?.focus();
+  }, [adding, removalMatchesFilter, removalTargetVanished]);
+
+  const selectedPath = selected?.path;
+  useLayoutEffect(() => {
+    if (focusProject.current !== null && focusProject.current === selectedPath) detailHeading.current?.focus();
+    focusProject.current = null;
+  }, [selectedPath]);
 
   async function remove(project: ProjectConfig) {
     await api().projects.remove(project.path);
@@ -46,7 +72,7 @@ export function ProjectsView() {
       <PageHeader
         title="Projects"
         description="Choose which servers and add-ons are on inside a specific code folder."
-        actions={<Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
+        actions={<Button ref={addButton} variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
       />
       <PageBody width="wide">
         {!status.loading && (!hasStatus || status.error != null) && (
@@ -63,9 +89,9 @@ export function ProjectsView() {
             {hasStatus ? "Showing the last loaded projects." : "Try loading your projects again."}
           </InlineAlert>
         )}
-        {status.loading ? (
+        {status.loading && !pendingProject ? (
           <SkeletonList rows={3} label="Loading projects" />
-        ) : !hasStatus ? null : projects.length === 0 ? (
+        ) : !hasStatus && !pendingProject ? null : projects.length === 0 && !pendingProject ? (
           <EmptyState
             icon={FolderGit2}
             title="No projects yet"
@@ -74,7 +100,7 @@ export function ProjectsView() {
           />
         ) : (
           <div className="projects">
-            <div className="projects__chooser">
+            {projects.length > 0 && <div className="projects__chooser">
               <Input
                 ref={searchInput}
                 label="Search projects"
@@ -106,7 +132,12 @@ export function ProjectsView() {
                     <ListRow
                       key={project.path}
                       selected={project.path === selected?.path}
-                      onOpen={() => openProject(project.path)}
+                      onOpen={(event) => {
+                        const keyboard = event.detail === 0 && document.activeElement === event.currentTarget;
+                        focusProject.current = keyboard && project.path !== selectedPath ? project.path : null;
+                        if (keyboard && project.path === selectedPath) detailHeading.current?.focus();
+                        openProject(project.path);
+                      }}
                       openLabel={`${project.name}, ${tildify(project.path)}`}
                       title={project.name}
                       subtitle={<span className="mono-subtle">{tildify(project.path)}</span>}
@@ -114,11 +145,27 @@ export function ProjectsView() {
                   ))}
                 </List>
               )}
-            </div>
+            </div>}
+            {pendingProject && (
+              <div className="projects__detail">
+                <div>
+                  <h2 className="projects__name">{pendingProject.pendingName}</h2>
+                  <p className="mono-subtle text-muted">{pendingProject.path}</p>
+                </div>
+                {status.loading || status.fetching ? (
+                  <SkeletonList rows={2} label="Loading project details" />
+                ) : status.error == null && hasStatus && (
+                  <InlineAlert tone="warning" title="Project details unavailable" action={
+                    <Button size="sm" icon={RotateCcw} onClick={() => void status.refetch()}>Retry</Button>
+                  } />
+                )}
+              </div>
+            )}
             {selected && (
               <ProjectDetail
                 key={selected.path}
                 project={selected}
+                headingRef={detailHeading}
                 servers={servers}
                 showActions={visible.includes(selected)}
                 totalTokens={tokens.data?.gatewayRunning ? tokens.data.totalProjectTokens[selected.path] : undefined}
@@ -135,18 +182,18 @@ export function ProjectsView() {
         onAdded={(path, name) => {
           setAdding(false);
           setQuery("");
-          openProject(path);
+          openProject(path, name);
           toast.success(`Added ${name}`);
           void refreshStatus();
         }}
       />
       <ConfirmDialog
-        open={removing !== null && (!needle || matchesProject(removing, needle))}
+        open={showRemoval}
         title={`Remove ${removing?.name ?? "project"}?`}
         message="Its overrides are forgotten and everything goes back to your defaults in that folder. No files are deleted."
         confirmLabel="Remove"
         destructive
-        onConfirm={() => (removing ? remove(removing) : undefined)}
+        onConfirm={() => (showRemoval && removing ? remove(removing) : undefined)}
         onCancel={() => setRemoving(null)}
       />
     </>
@@ -155,13 +202,14 @@ export function ProjectsView() {
 
 interface ProjectDetailProps {
   project: ProjectConfig;
+  headingRef: Ref<HTMLHeadingElement>;
   servers: ReturnType<typeof useServers>["servers"];
   showActions: boolean;
   totalTokens?: number;
   onRemove: () => void;
 }
 
-function ProjectDetail({ project, servers, showActions, totalTokens, onRemove }: ProjectDetailProps) {
+function ProjectDetail({ project, headingRef, servers, showActions, totalTokens, onRemove }: ProjectDetailProps) {
   const plugins = usePlugins();
   const { openServer } = useNavigation();
   const disabled = new Set(project.disabledServers ?? []);
@@ -183,7 +231,7 @@ function ProjectDetail({ project, servers, showActions, totalTokens, onRemove }:
     <div className="projects__detail">
       <div className="projects__heading">
         <div>
-          <h2 className="projects__name">{project.name}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="projects__name">{project.name}</h2>
           <p className="mono-subtle text-muted">{project.path}</p>
         </div>
         {showActions && <Button size="sm" icon={Trash2} onClick={onRemove}>Remove</Button>}
@@ -254,6 +302,7 @@ function ProjectDetail({ project, servers, showActions, totalTokens, onRemove }:
 }
 
 function ProjectPluginRow({ plugin, project, showActions }: { plugin: ManagedPlugin; project: ProjectConfig; showActions: boolean }) {
+  const { openInstalledAddons } = useNavigation();
   const override = plugin.projectOverrides?.[project.path];
   const on = plugin.enabled && (override?.enabled ?? true);
   const set = useMutation(async (enabled: boolean) => {
@@ -273,6 +322,11 @@ function ProjectPluginRow({ plugin, project, showActions }: { plugin: ManagedPlu
       trailing={showActions && (
         <>
           {override && <Button size="sm" variant="ghost" icon={RotateCcw} loading={reset.pending} onClick={() => void reset.run()}>Use default</Button>}
+          {!plugin.enabled && (
+            <Button size="sm" aria-label={`Open Add-ons: ${plugin.name}`} onClick={openInstalledAddons}>
+              Open Add-ons
+            </Button>
+          )}
           <Switch
             checked={on}
             disabled={!plugin.enabled}

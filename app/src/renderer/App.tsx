@@ -42,12 +42,12 @@ export function App() {
 }
 
 export function Dashboard() {
-  const { route } = useNavigation();
+  const { route, focusInstalledAddons } = useNavigation();
   return (
     <AppShell platform={platform()} banner={<FirstRunNotice />}>
       {route === "servers" && <ServersView />}
       {route === "clients" && <ClientsView />}
-      {route === "addons" && <AddonsView />}
+      {route === "addons" && <AddonsView focusInstalled={focusInstalledAddons} />}
       {route === "projects" && <ProjectsView />}
       {route === "settings" && <SettingsView />}
       <SignInHost />

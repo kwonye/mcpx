@@ -106,7 +106,7 @@ const core = {
   refreshMarketplaceWithPlugins: vi.fn(async () => ({ updated: [], errors: [] })),
   removeMarketplace: vi.fn(async () => undefined),
   setMarketplaceAutoUpdate: vi.fn(async () => ({})),
-  listMarketplacePlugins: vi.fn(async () => []),
+  browseMarketplaceCatalog: vi.fn(async () => ({ listings: [], incompleteSources: [] as string[] })),
   inspectMarketplacePlugin: vi.fn(async () => ({})),
   installMarketplacePlugin: vi.fn(async () => ({ id: "p" }))
 };
@@ -348,6 +348,18 @@ describe("auth", () => {
 });
 
 describe("management service routing", () => {
+  it("passes catalog completeness through the read handler without a marketplace mutation", async () => {
+    const catalog = { listings: [], incompleteSources: ["fixture"] };
+    core.browseMarketplaceCatalog.mockResolvedValueOnce(catalog);
+    await load();
+
+    expect(await invoke(IPC.MARKETPLACE_BROWSE)).toEqual(catalog);
+    expect(core.browseMarketplaceCatalog).toHaveBeenCalledWith(undefined);
+    expect(core.refreshMarketplaceWithPlugins).not.toHaveBeenCalled();
+    expect(core.inspectMarketplacePlugin).not.toHaveBeenCalled();
+    expect(core.installMarketplacePlugin).not.toHaveBeenCalled();
+  });
+
   it("routes mutations through the control service with mapped arguments", async () => {
     core.controlRequest.mockResolvedValueOnce({ added: "linear", authRequired: true, oauthSupport: "supported", authStatus: 401, sync: syncSummary });
     await load({ controlService: true });

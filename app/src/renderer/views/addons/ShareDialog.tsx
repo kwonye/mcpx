@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { FolderDown, FolderUp } from "lucide-react";
 import { Button, Dialog, InlineAlert, Input } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -35,6 +35,28 @@ function ShareSession({ onClose }: { onClose: () => void }) {
   const [inputs, setInputs] = useState(() => new Map<string, string>());
   const [summary, setSummary] = useState<string | null>(null);
   const [inputErrors, setInputErrors] = useState<string[]>([]);
+  const importChoiceRef = useRef<HTMLButtonElement>(null);
+  const reviewTitleRef = useRef<HTMLHeadingElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const lastFocused = useRef<EventTarget | null>(null);
+  const focusOrigin = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    lastFocused.current = document.activeElement;
+    const trackFocus = (event: FocusEvent) => { lastFocused.current = event.target; };
+    document.addEventListener("focusin", trackFocus, true);
+    return () => document.removeEventListener("focusin", trackFocus, true);
+  }, []);
+
+  useLayoutEffect(() => {
+    const origin = focusOrigin.current;
+    focusOrigin.current = null;
+    if (!origin || lastFocused.current !== origin || !document.hasFocus()) return;
+    // Disabling or removing the initiating button can leave focus on the body.
+    if (document.activeElement !== origin && document.activeElement !== document.body) return;
+    const target = { choose: importChoiceRef, review: reviewTitleRef, done: doneRef }[mode].current;
+    if (target?.isConnected) target.focus();
+  }, [mode]);
 
   const clearReview = () => {
     setReview(null);
@@ -55,15 +77,16 @@ function ShareSession({ onClose }: { onClose: () => void }) {
     setMode("done");
   });
 
-  const chooseImport = useMutation(async () => {
+  const chooseImport = useMutation(async (button: HTMLButtonElement) => {
     const source = await api().app.selectDirectory();
     if (!source) return;
     const result = await api().share.import(source, { locked: true, dryRun: true });
     setReview({ directory: source, preview: result });
+    focusOrigin.current = button;
     setMode("review");
   });
 
-  const runImport = useMutation(async () => {
+  const runImport = useMutation(async (button: HTMLButtonElement) => {
     if (!review) return;
     const requestedInputs = review.preview.missingInputs.map((name) => [name, inputs.get(name) ?? ""] as const);
     const missing = requestedInputs.filter(([, value]) => !value.trim()).map(([name]) => name);
@@ -73,6 +96,7 @@ function ShareSession({ onClose }: { onClose: () => void }) {
     await Promise.all([refreshAddons(), refreshStatus()]);
     clearReview();
     setSummary(`Imported ${describe(result)}.`);
+    focusOrigin.current = button;
     setMode("done");
   });
 
@@ -85,21 +109,23 @@ function ShareSession({ onClose }: { onClose: () => void }) {
       open
       onClose={onClose}
       title={mode === "review" ? "Review import" : mode === "done" ? "Done" : "Import or export your environment"}
+      titleRef={mode === "review" ? reviewTitleRef : undefined}
       description={mode === "choose" ? "Move your servers, plugins and skills between computers, or share them with your team. Secret values are never exported." : undefined}
       size="md"
       dismissible={!busy}
       footer={
         mode === "review" ? (
           <>
-            <Button variant="ghost" onClick={() => {
+            <Button variant="ghost" onClick={(event) => {
               clearReview();
               runImport.reset();
+              focusOrigin.current = event.currentTarget;
               setMode("choose");
             }} disabled={busy}>Back</Button>
-            <Button variant="primary" loading={runImport.pending} onClick={() => void runImport.run()}>Import</Button>
+            <Button variant="primary" loading={runImport.pending} onClick={(event) => void runImport.run(event.currentTarget)}>Import</Button>
           </>
         ) : mode === "done" ? (
-          <Button variant="primary" onClick={onClose} data-autofocus>Done</Button>
+          <Button ref={doneRef} variant="primary" onClick={onClose} data-autofocus>Done</Button>
         ) : undefined
       }
     >
@@ -113,9 +139,9 @@ function ShareSession({ onClose }: { onClose: () => void }) {
             <span className="share-choice__title">{exportEnv.pending ? "Exporting…" : "Export to a folder"}</span>
             <span className="share-choice__copy">Writes an environment file and a lockfile.</span>
           </button>
-          <button type="button" className="share-choice" onClick={() => {
+          <button ref={importChoiceRef} type="button" className="share-choice" onClick={(event) => {
             exportEnv.reset();
-            void chooseImport.run();
+            void chooseImport.run(event.currentTarget);
           }} disabled={busy}>
             <FolderDown size={18} strokeWidth={1.75} aria-hidden />
             <span className="share-choice__title">{chooseImport.pending ? "Reading…" : "Import from a folder"}</span>

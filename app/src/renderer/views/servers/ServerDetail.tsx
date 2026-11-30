@@ -3,7 +3,7 @@ import type { StatusReport } from "@mcpx/core";
 import { LogIn, Pencil, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, InlineAlert, Section, SkeletonList, StatusLabel, Switch } from "../../components/ui";
 import { isOAuthServer, syncedClients, transportLabel } from "../../lib/domain";
-import { formatTokens, plural } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { PageBody, PageHeader } from "../../shell/PageHeader";
 import { useNavigation } from "../../shell/navigation";
 import type { ServerView } from "../../hooks/useServers";
@@ -14,11 +14,12 @@ interface ServerDetailProps {
   projects: StatusReport["projects"];
   loading: boolean;
   loadError: ReactNode;
+  tokensLoadFailed: boolean;
   onEdit: (server: ServerView) => void;
   onRemove: (server: ServerView) => void;
 }
 
-export function ServerDetail({ server, projects, loading, loadError, onEdit, onRemove }: ServerDetailProps) {
+export function ServerDetail({ server, projects, loading, loadError, tokensLoadFailed, onEdit, onRemove }: ServerDetailProps) {
   const { go, openServer, request } = useNavigation();
   const toggle = useServerToggle(server?.name ?? "");
 
@@ -41,6 +42,10 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
   const spec = server.spec;
   const bindings = server.authBindings;
   const apps = syncedClients(server, Object.values(projects ?? {}));
+  const failedAppCount = new Set(server.clients
+    .filter((client) => client.managed && client.status === "ERROR")
+    .map((client) => client.clientId)).size;
+  const { tokens } = server;
   const oauth = isOAuthServer(server);
   const tokenSecret = bindings.find((binding) => binding.kind === "header" && binding.value.startsWith("secret://") && binding.key.toLowerCase() === "authorization");
   const signInSummary = oauth ? "Signed in with your browser." : tokenSecret ? `Uses a saved token (${tokenSecret.key} header).` : "No sign-in saved.";
@@ -111,9 +116,9 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
               )}
               <dt>Context cost</dt>
               <dd>
-                {server.tokens && server.tokens.total > 0
-                  ? `${formatTokens(server.tokens.total)} tokens · ${plural(server.tokens.tools, "tool")}, ${plural(server.tokens.resources, "resource")}, ${plural(server.tokens.prompts, "prompt")}`
-                  : <span className="text-muted">{!server.enabled ? "Not counted while off." : server.state.kind === "error" || server.state.kind === "needs-sign-in" ? "Available once the server connects." : "Shown once the gateway has connected."}</span>}
+                {tokens && !tokens.error && Number.isSafeInteger(tokens.total) && tokens.total >= 0
+                  ? `${tokens.total.toLocaleString()} tokens · ${plural(tokens.tools, "tool")}, ${plural(tokens.resources, "resource")}, ${plural(tokens.prompts, "prompt")}${tokensLoadFailed ? " · Last loaded" : ""}`
+                  : <span className="text-muted">{!server.enabled ? "Not counted while off." : tokensLoadFailed ? "Context cost unavailable." : server.state.kind === "error" || server.state.kind === "needs-sign-in" ? "Available once the server connects." : "Shown once the gateway has connected."}</span>}
               </dd>
             </dl>
           </Section>
@@ -151,9 +156,10 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
             <div className="section-text">
               {apps.length > 0 ? (
                 <div className="chip-list">{apps.map((app) => <Badge key={app.id}>{app.label}</Badge>)}</div>
-              ) : (
+              ) : (!server.enabled || failedAppCount === 0) && (
                 <span className="text-muted">{server.enabled ? "No apps yet. Sync from Clients to connect your apps." : "Turn the server on to make it available to your apps."}</span>
               )}
+              {failedAppCount > 0 && <p>{plural(failedAppCount, "app")} failed to sync.</p>}
             </div>
           </Section>
 

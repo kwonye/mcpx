@@ -1,4 +1,4 @@
-import { Children, type ReactNode } from "react";
+import { Children, type MouseEvent, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import "./List.css";
 
@@ -22,7 +22,7 @@ interface ListRowProps {
   /** Controls (switches, menus). Clicks here never trigger onOpen. */
   trailing?: ReactNode;
   /** Makes the title block a button that opens the item. */
-  onOpen?: () => void;
+  onOpen?: (event: MouseEvent<HTMLButtonElement>) => void;
   openLabel?: string;
   selected?: boolean;
   tone?: "default" | "muted";

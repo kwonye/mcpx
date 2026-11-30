@@ -26,6 +26,7 @@ export interface DialogProps {
   /** When false, Escape / backdrop / close button do nothing (e.g. while saving). */
   dismissible?: boolean;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  titleRef?: RefObject<HTMLHeadingElement | null>;
   /** Accessible role; use "alertdialog" for confirmations. */
   role?: "dialog" | "alertdialog";
 }
@@ -46,6 +47,7 @@ export function Dialog({
   placement = "center",
   dismissible = true,
   initialFocusRef,
+  titleRef,
   role = "dialog"
 }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -117,7 +119,7 @@ export function Dialog({
       >
         <header className="ui-dialog__header">
           <div className="ui-dialog__heading">
-            <h2 id={titleId} className="ui-dialog__title">{title}</h2>
+            <h2 ref={titleRef} tabIndex={titleRef ? -1 : undefined} id={titleId} className="ui-dialog__title">{title}</h2>
             {description && <p id={descriptionId} className="ui-dialog__description">{description}</p>}
           </div>
           {dismissible && <IconButton icon={X} label="Close" size="sm" onClick={onClose} tooltip={false} />}

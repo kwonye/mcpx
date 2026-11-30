@@ -65,7 +65,7 @@ describe("App shell", () => {
   it("starts and stops the gateway from the sidebar", async () => {
     setHash("#dashboard");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop gateway" }));
     await waitFor(() => expect(api.gateway.stop).toHaveBeenCalled());
   });
 

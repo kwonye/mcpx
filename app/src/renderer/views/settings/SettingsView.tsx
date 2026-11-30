@@ -194,6 +194,21 @@ function platformStoreName(): string {
   return "the system keyring";
 }
 
+const privacyOwners = {
+  usageAnalyticsEnabled: Symbol(),
+  errorReportingEnabled: Symbol()
+};
+type PrivacyPreference = keyof typeof privacyOwners;
+interface PrivacyEdit {
+  value: boolean;
+  previous: boolean;
+  prior?: PrivacyEdit;
+  saved?: boolean;
+}
+type OptimisticPrivacyStatus = TelemetryStatus & {
+  [key: symbol]: { head: PrivacyEdit; displayed: boolean } | undefined;
+};
+
 function PrivacySection({ telemetry }: { telemetry: QueryState<TelemetryStatus> }) {
   const toast = useToast();
   const retryOwnsFocus = useRef(false);
@@ -205,11 +220,49 @@ function PrivacySection({ telemetry }: { telemetry: QueryState<TelemetryStatus> 
       retryOwnsFocus.current &&= button.ownerDocument.activeElement === button;
     };
   }, []);
-  const update = useMutation(async (patch: { usageAnalyticsEnabled?: boolean; errorReportingEnabled?: boolean }) => {
-    setQueryData<TelemetryStatus>(TELEMETRY_KEY, (current) => current && { ...current, ...patch });
+  const update = useMutation(async (field: PrivacyPreference, value: boolean) => {
+    const ownerKey = privacyOwners[field];
+    const current = getQueryData<OptimisticPrivacyStatus>(TELEMETRY_KEY);
+    if (!current) return;
+    const prior = current[ownerKey];
+    const owner: PrivacyEdit = {
+      value,
+      previous: current[field],
+      prior: prior?.displayed === current[field] ? prior.head : undefined
+    };
+    // Field ownership survives unrelated cache edits, and a fresh status read clears it.
+    setQueryData<OptimisticPrivacyStatus>(TELEMETRY_KEY, () => ({
+      ...current,
+      [field]: value,
+      [ownerKey]: { head: owner, displayed: value }
+    }));
+    let saved = false;
     try {
-      await api().telemetry.updatePreferences(patch);
+      await api().telemetry.updatePreferences({ [field]: value });
+      saved = true;
     } finally {
+      owner.saved = saved;
+      setQueryData<OptimisticPrivacyStatus>(TELEMETRY_KEY, (latest) => {
+        const ownership = latest?.[ownerKey];
+        if (!latest || !ownership || latest[field] !== ownership.displayed) return latest;
+        const { head } = ownership;
+        if (head.saved === undefined) return latest;
+
+        // Show the last confirmed value, retaining pending writes that could still confirm a newer one.
+        let confirmed = head;
+        let pending = false;
+        while (!confirmed.saved && confirmed.prior) {
+          confirmed = confirmed.prior;
+          pending ||= confirmed.saved === undefined;
+        }
+        const displayed = confirmed.saved ? confirmed.value : confirmed.previous;
+        if (pending) {
+          return displayed === ownership.displayed ? latest : { ...latest, [field]: displayed, [ownerKey]: { head, displayed } };
+        }
+
+        const { [ownerKey]: _, ...status } = latest;
+        return { ...status, [field]: displayed };
+      });
       await invalidate(TELEMETRY_KEY);
     }
   });
@@ -238,12 +291,12 @@ function PrivacySection({ telemetry }: { telemetry: QueryState<TelemetryStatus> 
           <SettingRow
             label="Anonymous usage analytics"
             description="Which features are used and how reliably they work."
-            control={<Switch id={blocked ? undefined : focusTargetId} checked={status.usageAnalyticsEnabled} disabled={blocked} busy={update.pending} label="Anonymous usage analytics" onCheckedChange={(value) => void update.run({ usageAnalyticsEnabled: value })} />}
+            control={<Switch id={blocked ? undefined : focusTargetId} checked={status.usageAnalyticsEnabled} disabled={blocked} busy={update.pending} label="Anonymous usage analytics" onCheckedChange={(value) => void update.run("usageAnalyticsEnabled", value)} />}
           />
           <SettingRow
             label="Crash reports"
             description="Sanitized error stacks and native crash dumps. Crash dumps may contain fragments of memory."
-            control={<Switch checked={status.errorReportingEnabled} disabled={blocked} busy={update.pending} label="Crash reports" onCheckedChange={(value) => void update.run({ errorReportingEnabled: value })} />}
+            control={<Switch checked={status.errorReportingEnabled} disabled={blocked} busy={update.pending} label="Crash reports" onCheckedChange={(value) => void update.run("errorReportingEnabled", value)} />}
           >
             {update.error && <InlineAlert tone="danger" onDismiss={update.reset}>{update.error}</InlineAlert>}
           </SettingRow>

@@ -12,7 +12,7 @@ import "./Addons.css";
 
 type AddonTab = "installed" | "discover" | "skills" | "sources";
 
-export function AddonsView() {
+export function AddonsView({ focusInstalled = false }: { focusInstalled?: boolean }) {
   const [tab, setTab] = useState<AddonTab>("installed");
   const [pendingTab, setPendingTab] = useState<AddonTab | null>(null);
   const [skillsDirty, setSkillsDirty] = useState(false);
@@ -41,6 +41,7 @@ export function AddonsView() {
         <Tabs<AddonTab>
           label="Add-ons"
           value={tab}
+          autoFocusTab={focusInstalled ? "installed" : undefined}
           onChange={selectTab}
           items={[
             { id: "installed", label: "Installed", count: plugins.data?.length },
