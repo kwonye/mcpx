@@ -140,7 +140,15 @@ describe("sync only writes installed clients", () => {
     const config = defaultConfig();
     config.servers.vercel = { transport: "http", url: "https://mcp.vercel.com" };
     saveConfig(config);
-    return { env, config, host: { platform: "darwin" as const, ...isolatedHost(env.root) } };
+    return { env, config, host: isolatedHost(env.root) };
+  }
+
+  function fixtureAppData(root: string): string {
+    switch (process.platform) {
+      case "darwin": return path.join(root, "Library", "Application Support");
+      case "win32": return path.join(root, "AppData", "Roaming");
+      default: return path.join(root, ".config");
+    }
   }
 
   function listFiles(root: string): string[] {
@@ -227,23 +235,32 @@ describe("sync only writes installed clients", () => {
     const { env, config, host } = setup("mcpx-clients-insiders-");
     installClients(env.root, ["vscode-insiders"]);
 
-    syncAllClients(config, new SecretsManager(), { host });
+    const summary = syncAllClients(config, new SecretsManager(), { host });
 
-    const insidersPath = path.join(env.root, "Library", "Application Support", "Code - Insiders", "User", "mcp.json");
+    const appData = fixtureAppData(env.root);
+    const insidersPath = path.join(appData, "Code - Insiders", "User", "mcp.json");
+    expect(summary.results.find((result) => result.clientId === "vscode-insiders"))
+      .toMatchObject({ status: "SYNCED", configPath: insidersPath });
+    expect(summary.results.find((result) => result.clientId === "vscode"))
+      .toMatchObject({ status: "SKIPPED", reason: "not-installed" });
     expect(JSON.parse(fs.readFileSync(insidersPath, "utf8")).servers["vercel (mcpx)"].type).toBe("http");
-    expect(fs.existsSync(path.join(env.root, "Library", "Application Support", "Code"))).toBe(false);
+    expect(fs.existsSync(path.join(appData, "Code"))).toBe(false);
   });
 
   it("refuses to overwrite a config it cannot parse", () => {
     const { env, config, host } = setup("mcpx-clients-jsonc-");
-    const vscodePath = path.join(env.root, "Library", "Application Support", "Code", "User", "mcp.json");
+    const vscodePath = path.join(fixtureAppData(env.root), "Code", "User", "mcp.json");
     fs.mkdirSync(path.dirname(vscodePath), { recursive: true });
     const original = "{\n  // comment\n  \"servers\": {}\n}\n";
     fs.writeFileSync(vscodePath, original);
 
     const summary = syncAllClients(config, new SecretsManager(), { host });
 
-    expect(summary.results.find((result) => result.clientId === "vscode")?.status).toBe("ERROR");
+    expect(summary.results.find((result) => result.clientId === "vscode")).toMatchObject({
+      status: "ERROR",
+      configPath: vscodePath,
+      message: expect.stringContaining("could not be parsed as JSON")
+    });
     expect(fs.readFileSync(vscodePath, "utf8")).toBe(original);
   });
 
@@ -251,9 +268,11 @@ describe("sync only writes installed clients", () => {
     const { env, config, host } = setup("mcpx-clients-bridge-");
     installClients(env.root, ["claude-desktop"]);
 
-    syncAllClients(config, new SecretsManager(), { host });
+    const summary = syncAllClients(config, new SecretsManager(), { host });
 
-    const desktopPath = path.join(env.root, "Library", "Application Support", "Claude", "claude_desktop_config.json");
+    const desktopPath = path.join(fixtureAppData(env.root), "Claude", "claude_desktop_config.json");
+    expect(summary.results.find((result) => result.clientId === "claude-desktop"))
+      .toMatchObject({ status: "SYNCED", configPath: desktopPath });
     const bridge = JSON.parse(fs.readFileSync(desktopPath, "utf8")).mcpServers["vercel (mcpx)"];
     // No `which mcpx` / npx fallback: the bridge runs the same CLI that wrote it.
     expect(bridge.command).toBe(process.execPath);
