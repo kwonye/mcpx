@@ -74,6 +74,21 @@ export function getQueryData<T>(key: string): T | undefined {
   return cache.get(key)?.data as T | undefined;
 }
 
+function useQueryEntry(key: string): Entry {
+  const subscribe = useCallback((listener: () => void) => {
+    const entry = entryFor(key);
+    entry.listeners.add(listener);
+    return () => entry.listeners.delete(listener);
+  }, [key]);
+  useSyncExternalStore(subscribe, () => entryFor(key).version);
+  return entryFor(key);
+}
+
+/** Subscribe to cache data that is set locally and has no fetcher. */
+export function useCachedQueryData<T>(key: string): T | undefined {
+  return useQueryEntry(key).data as T | undefined;
+}
+
 /** Test helper. */
 export function resetQueryCache(): void {
   cache.clear();
@@ -103,15 +118,8 @@ export interface QueryState<T> {
 
 export function useQuery<T>(key: string, fetcher: () => Promise<T>, options: { enabled?: boolean } = {}): QueryState<T> {
   const enabled = options.enabled ?? true;
-  const entry = entryFor(key);
+  const entry = useQueryEntry(key);
   entry.fetcher = fetcher as () => Promise<unknown>;
-
-  const subscribe = useCallback((listener: () => void) => {
-    const current = entryFor(key);
-    current.listeners.add(listener);
-    return () => current.listeners.delete(listener);
-  }, [key]);
-  useSyncExternalStore(subscribe, () => entryFor(key).version);
 
   useEffect(() => {
     installFocusListener();

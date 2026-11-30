@@ -44,6 +44,10 @@ export function registerManage(program: Command, { cliPath }: CommandContext): v
   program.command("activity").option("--json").action(async (options: { json?: boolean }) => {
     await ensureControlService(cliPath);
     const snapshot = await controlRequest<any>("snapshot");
+    if (!options.json && snapshot.operations.length === 0) {
+      process.stdout.write("No activity recorded.\n");
+      return;
+    }
     process.stdout.write(options.json ? JSON.stringify(snapshot.operations, null, 2) + "\n" : snapshot.operations.map((op: any) => `${op.id}  ${op.phase}  ${op.label}`).join("\n") + "\n");
   });
 

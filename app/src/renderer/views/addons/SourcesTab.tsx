@@ -19,14 +19,14 @@ const SOURCE_STATE: Record<ManagedMarketplace["status"], { label: string; tone: 
 export function SourcesTab() {
   const sources = useMarketplaces();
   const toast = useToast();
-  const [input, setInput] = useState("");
-  const [manifestPath, setManifestPath] = useState("");
+  const [{ input, manifestPath }, setDraft] = useState({ input: "", manifestPath: "" });
   const [removing, setRemoving] = useState<ManagedMarketplace | null>(null);
 
   const add = useMutation(async () => {
     const source = await api().marketplaces.add(input.trim(), manifestPath.trim() || undefined);
-    setInput("");
-    setManifestPath("");
+    setDraft((current) => current.input === input && current.manifestPath === manifestPath
+      ? { input: "", manifestPath: "" }
+      : current);
     await refreshAddons();
     toast.success(`Added ${source.displayName}`);
   });
@@ -40,7 +40,7 @@ export function SourcesTab() {
           hideLabel
           placeholder="Add a GitHub owner/repo, git URL, folder or marketplace.json URL"
           value={input}
-          onChange={(event) => { setInput(event.target.value); add.reset(); }}
+          onChange={(event) => { setDraft({ input: event.target.value, manifestPath }); add.reset(); }}
           leading={<Plus size={14} />}
           error={add.error}
         />
@@ -50,14 +50,20 @@ export function SourcesTab() {
           className="ui-field--narrow"
           placeholder="Catalog path (optional)"
           value={manifestPath}
-          onChange={(event) => setManifestPath(event.target.value)}
+          onChange={(event) => setDraft({ input, manifestPath: event.target.value })}
           mono
         />
         <Button type="submit" loading={add.pending} disabled={!input.trim()}>Add source</Button>
       </form>
 
       {sources.error && !sources.data ? (
-        <InlineAlert tone="danger" title="Couldn't load sources">{errorMessage(sources.error)}</InlineAlert>
+        <InlineAlert
+          tone="danger"
+          title="Couldn't load sources"
+          action={<Button size="sm" loading={sources.fetching} onClick={() => void sources.refetch()}>Try again</Button>}
+        >
+          {errorMessage(sources.error)}
+        </InlineAlert>
       ) : sources.loading ? (
         <SkeletonList rows={2} label="Loading sources" />
       ) : (sources.data ?? []).length === 0 ? (

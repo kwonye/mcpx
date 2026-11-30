@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DASHBOARD_ROUTES, type DashboardRoute } from "../../shared/ipc-channels";
 import type { DesktopTab } from "../../shared/desktop-settings";
 import type { TelemetryTab } from "../../shared/ipc-contract";
@@ -55,8 +55,10 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
   const [serverName, setServerName] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [intent, setIntent] = useState<Intent | null>(null);
+  const navigated = useRef(false);
 
   const go = useCallback((next: Route) => {
+    navigated.current = true;
     setRoute(next);
     setServerName(null);
     const telemetryTab = TELEMETRY_TABS[next];
@@ -69,12 +71,12 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
     let cancelled = false;
     void api().settings.get().then((settings) => {
       const restored = settings.activeTab ? TAB_TO_ROUTE[settings.activeTab] : undefined;
-      if (!cancelled && restored) setRoute((current) => (current === initialRoute ? restored : current));
+      if (!cancelled && !navigated.current && restored) setRoute(restored);
     }).catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [initialRoute]);
+  }, []);
 
   // Main-process navigation (menu items, tray, popover hand-offs).
   useEffect(() => api().app.onNavigate((raw) => {
@@ -91,7 +93,8 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
     intent,
     go,
     openServer: (name) => {
-      setRoute("servers");
+      navigated.current = true;
+      if (route !== "servers") go("servers");
       setServerName(name);
     },
     openProject: (path) => setProjectPath(path),

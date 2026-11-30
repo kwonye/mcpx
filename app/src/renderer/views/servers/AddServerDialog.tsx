@@ -55,16 +55,18 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [oauthSupport, setOauthSupport] = useState<OAuthSupport | undefined>();
-  const [sync, setSync] = useState<SyncSummary | null>(null);
+  const [saved, setSaved] = useState<{ name: string; transport: ServerDraft["transport"]; sync: SyncSummary } | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const cancelOAuth = useRef<(() => void) | null>(null);
   const sourceRef = useRef<HTMLInputElement>(null);
+  const parseRequest = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     setStep("source");
     setSource("");
     setSourceError(null);
+    setParsing(false);
     setDetected(null);
     setName("");
     setNameError(null);
@@ -72,12 +74,25 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     setForce(false);
     setFieldErrors({});
     setSubmitError(null);
-    setSync(null);
+    setSaved(null);
     setSignedIn(false);
     setOauthSupport(undefined);
+    return () => { parseRequest.current += 1; };
   }, [open]);
 
+  function cancelParse() {
+    parseRequest.current += 1;
+    setParsing(false);
+  }
+
+  function updateSource(value: string) {
+    cancelParse();
+    setSource(value);
+    setSourceError(null);
+  }
+
   function close() {
+    cancelParse();
     cancelOAuth.current?.();
     cancelOAuth.current = null;
     onClose();
@@ -88,10 +103,12 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
       setSourceError("Paste a URL or a command first.");
       return;
     }
+    const request = ++parseRequest.current;
     setParsing(true);
     setSourceError(null);
     try {
       const parsed = await api().servers.parseInput(source);
+      if (request !== parseRequest.current) return;
       const rows = rowsFromRecord(parsed.spec.transport === "http" ? parsed.spec.headers : parsed.spec.env);
       setDetected(parsed.kind);
       setName(uniqueName(parsed.name, existingNames));
@@ -100,21 +117,28 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
       setFieldErrors({});
       setStep("details");
     } catch (error) {
-      setSourceError(errorMessage(error, "That doesn't look like a server URL or command."));
+      if (request === parseRequest.current) {
+        setSourceError(errorMessage(error, "That doesn't look like a server URL or command."));
+      }
     } finally {
-      setParsing(false);
+      if (request === parseRequest.current) setParsing(false);
     }
   }
 
   function startManual(transport: "http" | "stdio") {
+    cancelParse();
     setDetected(null);
     setDraft(blankDraft(transport));
     setName("");
+    setForce(false);
+    setNameError(null);
     setFieldErrors({});
+    setSubmitError(null);
     setStep("details");
   }
 
   async function add() {
+    if (adding) return;
     const trimmed = name.trim();
     const nameProblem = validateServerName(trimmed, force ? [] : existingNames);
     setNameError(nameProblem);
@@ -126,7 +150,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     setSubmitError(null);
     try {
       const result = await api().servers.add({ name: trimmed, spec: built.spec, secrets: built.secrets, force });
-      setSync(result.sync);
+      setSaved({ name: trimmed, transport: built.spec.transport, sync: result.sync });
       onAdded?.(trimmed);
       void refreshStatus();
       if (result.authRequired) {
@@ -142,10 +166,17 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     }
   }
 
+  const savedName = saved?.name ?? "";
+  const results = saved?.sync.results ?? [];
+  const synced = results.filter(({ status }) => status === "SYNCED").map(({ clientId }) => clientName(clientId));
+  const failed = results.filter(({ status }) => status === "ERROR" || status === "UNSUPPORTED_HTTP");
+  const doneTitle = synced.length === 0 ? `${savedName} was saved`
+    : failed.length > 0 ? `${savedName} was partially synced`
+      : `${savedName} is ready`;
   const title = step === "source" ? "Add a server"
     : step === "details" ? "Check the details"
-      : step === "sign-in" ? `Sign in to ${name}`
-        : `${name} is ready`;
+      : step === "sign-in" ? `Sign in to ${savedName}`
+        : doneTitle;
   const description = step === "source"
     ? "Paste a server URL, a launch command, or an add command from another app's docs."
     : step === "details"
@@ -166,7 +197,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     </>
   ) : step === "done" ? (
     <>
-      <Button variant="ghost" onClick={() => { setStep("source"); setSource(""); setSync(null); setSignedIn(false); }}>Add another</Button>
+      <Button variant="ghost" onClick={() => { setStep("source"); setSource(""); setSaved(null); setSignedIn(false); }}>Add another</Button>
       <Button variant="primary" onClick={close} data-autofocus>Done</Button>
     </>
   ) : undefined;
@@ -180,7 +211,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
             label="URL or command"
             hideLabel
             value={source}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => updateSource(event.target.value)}
             placeholder="https://… or npx … or claude mcp add …"
             error={sourceError}
             mono
@@ -192,7 +223,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
             <ul>
               {EXAMPLES.map((example) => (
                 <li key={example}>
-                  <button type="button" className="add-server__example mono" onClick={() => { setSource(example); setSourceError(null); sourceRef.current?.focus(); }}>
+                  <button type="button" className="add-server__example mono" onClick={() => { updateSource(example); sourceRef.current?.focus(); }}>
                     {example}
                   </button>
                 </li>
@@ -214,6 +245,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
           <Input
             label="Name"
             value={name}
+            readOnly={adding}
             onChange={(event) => { setName(event.target.value); setNameError(null); }}
             error={nameError}
             hint="How this server appears in your apps."
@@ -226,10 +258,10 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
         </form>
       )}
 
-      {step === "sign-in" && (
+      {step === "sign-in" && saved && (
         <SignInPanel
-          serverName={name}
-          transport={draft.transport}
+          serverName={saved.name}
+          transport={saved.transport}
           oauthSupport={oauthSupport}
           onRunningChange={(cancel) => { cancelOAuth.current = cancel; }}
           onSignedIn={() => {
@@ -242,21 +274,19 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
         />
       )}
 
-      {step === "done" && <DoneSummary name={name} sync={sync} signedIn={signedIn} />}
+      {step === "done" && <DoneSummary name={savedName} synced={synced} failed={failed} signedIn={signedIn} />}
     </Dialog>
   );
 }
 
-function DoneSummary({ name, sync, signedIn }: { name: string; sync: SyncSummary | null; signedIn: boolean }) {
-  const synced = (sync?.results ?? []).filter((result) => result.status === "SYNCED").map((result) => clientName(result.clientId));
-  const failed = (sync?.results ?? []).filter((result) => result.status === "ERROR");
+function DoneSummary({ name, synced, failed, signedIn }: { name: string; synced: string[]; failed: SyncSummary["results"]; signedIn: boolean }) {
   return (
     <div className="add-server__done">
       <span className="add-server__done-icon" aria-hidden><CheckCircle2 size={22} strokeWidth={1.75} /></span>
       <p>
         {synced.length > 0
           ? <>Available in {formatList(synced)}.</>
-          : <>Added. It will appear in your apps after their next sync.</>}
+          : <>No apps were updated.</>}
         {signedIn && " You're signed in."}
       </p>
       {failed.length > 0 && (
@@ -264,7 +294,9 @@ function DoneSummary({ name, sync, signedIn }: { name: string; sync: SyncSummary
           {failed[0].message ?? "Open Clients to see what went wrong."}
         </InlineAlert>
       )}
-      <p className="add-server__muted">Restart an app if it was already open so it picks up <strong>{name}</strong>.</p>
+      {synced.length > 0 && (
+        <p className="add-server__muted">Restart an app if it was already open so it picks up <strong>{name}</strong>.</p>
+      )}
     </div>
   );
 }

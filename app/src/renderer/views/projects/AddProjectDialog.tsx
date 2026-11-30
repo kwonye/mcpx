@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { Button, Dialog, InlineAlert, Input } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -14,38 +14,46 @@ interface AddProjectDialogProps {
 
 export function AddProjectDialog({ open, onClose, existingPaths, onAdded }: AddProjectDialogProps) {
   const [path, setPath] = useState("");
-  const [name, setName] = useState("");
+  const [manualName, setManualName] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ path?: string; name?: string }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const savePending = useRef(false);
+  const pickerRequest = useRef(0);
+  const name = manualName ?? baseName(path);
 
   useEffect(() => {
     if (!open) return;
     setPath("");
-    setName("");
+    setManualName(null);
     setErrors({});
     setSubmitError(null);
   }, [open]);
 
   async function choose() {
+    if (savePending.current) return;
+    const request = ++pickerRequest.current;
     try {
       const selected = await api().app.selectDirectory();
-      if (!selected) return;
+      if (!selected || request !== pickerRequest.current) return;
       setPath(selected);
       setErrors({});
-      if (!name.trim()) setName(baseName(selected));
     } catch (error) {
+      if (request !== pickerRequest.current) return;
       setSubmitError(errorMessage(error, "Couldn't open the folder picker."));
     }
   }
 
   async function add() {
+    if (savePending.current) return;
     const nextErrors: { path?: string; name?: string } = {};
     if (!path.trim()) nextErrors.path = "Choose the project's folder.";
     else if (existingPaths.includes(path.trim())) nextErrors.path = "This folder is already a project.";
     if (!name.trim()) nextErrors.name = "Give the project a name.";
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+    savePending.current = true;
+    pickerRequest.current++;
     setSaving(true);
     setSubmitError(null);
     try {
@@ -54,6 +62,7 @@ export function AddProjectDialog({ open, onClose, existingPaths, onAdded }: AddP
     } catch (error) {
       setSubmitError(errorMessage(error, "Couldn't add the project."));
     } finally {
+      savePending.current = false;
       setSaving(false);
     }
   }
@@ -76,9 +85,9 @@ export function AddProjectDialog({ open, onClose, existingPaths, onAdded }: AddP
       <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void add(); }}>
         <div className="toolbar">
           <Input label="Folder" value={path} readOnly placeholder="No folder chosen" mono error={errors.path} />
-          <Button icon={FolderOpen} onClick={() => void choose()} data-autofocus>Choose…</Button>
+          <Button icon={FolderOpen} onClick={() => void choose()} disabled={saving} data-autofocus>Choose…</Button>
         </div>
-        <Input label="Name" value={name} onChange={(event) => setName(event.target.value)} error={errors.name} />
+        <Input label="Name" value={name} onChange={(event) => setManualName(event.target.value)} error={errors.name} disabled={saving} />
         {submitError && <InlineAlert tone="danger">{submitError}</InlineAlert>}
         <button type="submit" hidden />
       </form>

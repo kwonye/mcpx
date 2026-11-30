@@ -59,9 +59,16 @@ export function ServersView() {
     </>
   );
 
+  const staleInventory = !serverName && status.data !== undefined && status.error != null;
   const loadError = status.error != null ? (
-    <InlineAlert tone="danger" title="Couldn't load your servers" action={<Button size="sm" icon={RotateCw} onClick={() => void status.refetch()}>Try again</Button>}>
-      {errorMessage(status.error)}
+    <InlineAlert
+      tone={staleInventory ? "warning" : "danger"}
+      title={staleInventory ? "Couldn't refresh your servers" : "Couldn't load your servers"}
+      action={<Button size="sm" icon={RotateCw} onClick={() => void status.refetch()}>Try again</Button>}
+    >
+      {staleInventory
+        ? (servers.length > 0 ? "Showing the last loaded inventory." : "The last loaded inventory was empty.")
+        : errorMessage(status.error)}
     </InlineAlert>
   ) : null;
 
@@ -93,10 +100,11 @@ export function ServersView() {
         actions={servers.length > 0 ? <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add server</Button> : undefined}
       />
       <PageBody>
-        {!status.data && loadError ? loadError : status.loading ? (
+        {loadError}
+        {status.loading ? (
           <SkeletonList rows={4} label="Loading servers" />
         ) : servers.length === 0 ? (
-          <EmptyState
+          !loadError && <EmptyState
             icon={Server}
             title="Add your first server"
             description="Servers give your AI apps new tools, like your issue tracker, files or database. Add one here and mcpx connects it to Claude, Cursor, VS Code and the rest."

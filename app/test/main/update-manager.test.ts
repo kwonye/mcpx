@@ -34,6 +34,10 @@ vi.mock("electron-updater", () => ({
   }
 }));
 
+vi.mock("@mcpx/core", () => ({
+  captureTelemetryEvent: vi.fn()
+}));
+
 function triggerEvent(event: string, ...args: unknown[]): void {
   const handlers = updateEventHandlers[event];
   if (handlers) {
@@ -46,6 +50,7 @@ describe("update manager", () => {
     vi.useFakeTimers();
     vi.resetModules();
     vi.clearAllMocks();
+    checkForUpdatesMock.mockReset().mockResolvedValue(undefined);
     vi.doUnmock("../../src/shared/build-constants");
     appMock.isPackaged = true;
     appMock.getName.mockReturnValue("mcpx");
@@ -200,6 +205,67 @@ describe("update manager", () => {
       status: "error",
       message: "Update check failed: network unavailable"
     });
+  });
+
+  it("retries a manual check after the updater throws synchronously", async () => {
+    const { checkForUpdatesNow } = await import("../../src/main/update-manager");
+    checkForUpdatesMock
+      .mockImplementationOnce(() => { throw new Error("check unavailable"); })
+      .mockImplementationOnce(() => triggerEvent("update-not-available"));
+
+    await expect(checkForUpdatesNow()).resolves.toEqual({
+      status: "error",
+      message: "Update check failed: check unavailable"
+    });
+    expect(vi.getTimerCount()).toBe(0);
+
+    const retry = checkForUpdatesNow();
+    expect(checkForUpdatesMock).toHaveBeenCalledTimes(2);
+    await expect(retry).resolves.toEqual({
+      status: "up-to-date",
+      message: "You're already on the latest version."
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["event", "timeout"])("keeps a newer check pending until its own %s after an older check rejects", async (completion) => {
+    const { checkForUpdatesNow } = await import("../../src/main/update-manager");
+    let rejectFirst!: (error: Error) => void;
+    checkForUpdatesMock.mockReturnValueOnce(new Promise((_, reject) => {
+      rejectFirst = reject;
+    }));
+
+    const first = checkForUpdatesNow();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(first).resolves.toEqual({
+      status: "error",
+      message: "Update check timed out."
+    });
+    expect(vi.getTimerCount()).toBe(0);
+
+    const second = checkForUpdatesNow();
+    expect(checkForUpdatesMock).toHaveBeenCalledTimes(2);
+    const onResult = vi.fn();
+    void second.then(onResult);
+    rejectFirst(new Error("old check failed"));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(onResult).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+
+    if (completion === "event") {
+      triggerEvent("update-not-available");
+      await expect(second).resolves.toEqual({
+        status: "up-to-date",
+        message: "You're already on the latest version."
+      });
+    } else {
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(second).resolves.toEqual({
+        status: "error",
+        message: "Update check timed out."
+      });
+    }
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("clears the completed check timeout before a later check starts", async () => {

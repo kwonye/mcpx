@@ -105,28 +105,21 @@ function settlePending(result: UpdateCheckResult): void {
   resolve?.(result);
 }
 
-function runUpdaterCheck(): void {
-  let check: Promise<unknown> | undefined;
+function runUpdaterCheck(manualCheck?: Promise<UpdateCheckResult>): void {
+  const handleFailure = (error: unknown) => {
+    if (manualCheck && pendingCheck === manualCheck) {
+      settlePending({ status: "error", message: `Update check failed: ${error instanceof Error ? error.message : String(error)}` });
+    } else {
+      captureUpdate("check", "failure", "update_check_failed");
+    }
+  };
+
   try {
-    check = autoUpdater.checkForUpdates();
+    // The updater can both emit an error event and reject this invocation's promise.
+    void Promise.resolve(autoUpdater.checkForUpdates()).catch(handleFailure);
   } catch (error) {
-    if (pendingResolve) {
-      settlePending({ status: "error", message: `Update check failed: ${error instanceof Error ? error.message : String(error)}` });
-    } else {
-      captureUpdate("check", "failure", "update_check_failed");
-    }
-    return;
+    handleFailure(error);
   }
-  void Promise.resolve(check).catch((error: unknown) => {
-    // electron-updater emits `error` and also rejects its check promise.
-    // The event normally settles manual callers; this catch prevents an
-    // unhandled rejection if the event is delayed or a background check fails.
-    if (pendingResolve) {
-      settlePending({ status: "error", message: `Update check failed: ${error instanceof Error ? error.message : String(error)}` });
-    } else {
-      captureUpdate("check", "failure", "update_check_failed");
-    }
-  });
 }
 
 function ensureInitialized(): void {
@@ -236,16 +229,18 @@ export function checkForUpdatesNow(): Promise<UpdateCheckResult> {
     return pendingCheck;
   }
 
-  pendingCheck = new Promise((resolve) => {
+  const check = new Promise<UpdateCheckResult>((resolve) => {
     pendingResolve = resolve;
-    pendingTimeout = setTimeout(() => {
-      captureUpdate("check", "failure", "update_check_timeout");
-      settlePending({ status: "error", message: "Update check timed out." });
-    }, 30_000);
-    pendingTimeout.unref?.();
-    runUpdaterCheck();
   });
-  return pendingCheck;
+  pendingCheck = check;
+  pendingTimeout = setTimeout(() => {
+    if (pendingCheck !== check) return;
+    captureUpdate("check", "failure", "update_check_timeout");
+    settlePending({ status: "error", message: "Update check timed out." });
+  }, 30_000);
+  pendingTimeout.unref?.();
+  runUpdaterCheck(check);
+  return check;
 }
 
 export function disposeUpdateManager(): void {

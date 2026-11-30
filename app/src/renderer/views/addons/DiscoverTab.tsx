@@ -11,6 +11,7 @@ import { componentLabel } from "./plugin-helpers";
 export function DiscoverTab({ onManageSources }: { onManageSources: () => void }) {
   const listings = useListings();
   const sources = useMarketplaces();
+  const sourceList = sources.data ?? [];
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("");
   const [category, setCategory] = useState("");
@@ -35,9 +36,16 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
     });
   }, [all, query, source, effectiveCategory]);
   const refreshAll = useMutation(async () => {
-    const results = await Promise.allSettled((sources.data ?? []).map((item) => api().marketplaces.refresh(item.name)));
+    const results = await Promise.allSettled(sourceList.map((item) => api().marketplaces.refresh(item.name)));
     await refreshAddons();
-    const errors = results.flatMap((result) => (result.status === "rejected" ? [errorMessage(result.reason)] : result.value.errors));
+    const errors = results.flatMap((result, index) => {
+      const messages = result.status === "rejected" ? [errorMessage(result.reason)] : result.value.errors;
+      if (messages.length === 0) return [];
+      const { name, displayName } = sourceList[index];
+      const sharedDisplayName = sourceList.some((item) => item.name !== name && item.displayName === displayName);
+      const label = sharedDisplayName ? `${displayName} (${name})` : displayName;
+      return [`${label}: ${messages.join("; ")}`];
+    });
     if (errors.length > 0) throw new Error(errors.join("; "));
   });
   const sourceName = (name: string) => sources.data?.find((item) => item.name === name)?.displayName ?? name;
@@ -48,7 +56,7 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
         <Input label="Search plugins" hideLabel type="search" placeholder="Search plugins" value={query} onChange={(event) => setQuery(event.target.value)} leading={<Search size={14} />} />
         <Select label="Source" hideLabel value={source} onChange={(event) => setSource(event.target.value)} className="ui-field--narrow">
           <option value="">All sources</option>
-          {(sources.data ?? []).map((item) => <option key={item.name} value={item.name}>{item.displayName}</option>)}
+          {sourceList.map((item) => <option key={item.name} value={item.name}>{item.displayName}</option>)}
         </Select>
         {categories.length > 0 && (
           <Select label="Category" hideLabel value={effectiveCategory} onChange={(event) => setCategory(event.target.value)} className="ui-field--narrow">
@@ -56,8 +64,13 @@ export function DiscoverTab({ onManageSources }: { onManageSources: () => void }
             {categories.map((item) => <option key={item} value={item}>{item}</option>)}
           </Select>
         )}
-        <IconButton icon={RotateCw} label="Check sources for new plugins" variant="secondary" loading={refreshAll.pending || listings.fetching} onClick={() => void refreshAll.run()} />
+        <IconButton icon={RotateCw} label="Check sources for new plugins" variant="secondary" disabled={sourceList.length === 0} loading={refreshAll.pending || listings.fetching} onClick={() => void refreshAll.run()} />
       </div>
+      {sources.error !== undefined && (
+        <InlineAlert tone="danger" title="Couldn't load sources" action={<Button size="sm" loading={sources.fetching} onClick={() => void sources.refetch()}>Try again</Button>}>
+          {errorMessage(sources.error)}
+        </InlineAlert>
+      )}
       {refreshAll.error && <InlineAlert tone="warning" title="Some sources couldn't be refreshed" onDismiss={refreshAll.reset}>{refreshAll.error}</InlineAlert>}
 
       {listings.error && !listings.data ? (
@@ -136,7 +149,11 @@ function ListingDialog({ listing, sourceName, onClose }: { listing: MarketplaceL
         <p>{view.description || "No description provided."}</p>
         {install.error && <InlineAlert tone="danger" title="Couldn't install">{install.error}</InlineAlert>}
         {inspect.pending && <p className="summary-line"><Spinner /> Checking what it includes…</p>}
-        {inspect.error && <InlineAlert tone="warning">Couldn't read the full details: {inspect.error}</InlineAlert>}
+        {inspect.error && (
+          <InlineAlert tone="warning" action={<Button size="sm" onClick={() => void runInspection(listingId)}>Retry</Button>}>
+            Couldn't read the full details: {inspect.error}
+          </InlineAlert>
+        )}
         <div>
           <p className="addon-detail__heading">Will install</p>
           {view.supportedCapabilities.length > 0

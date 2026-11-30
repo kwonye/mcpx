@@ -28,6 +28,8 @@ const selectable = (action: string) => action === "import" || action === "reuse"
 export function AdoptionDialog({ plan, onClose }: { plan: AdoptionPlan; onClose: () => void }) {
   const toast = useToast();
   const [selected, setSelected] = useState(() => new Set(plan.items.filter((item) => selectable(item.action)).map((item) => item.id)));
+  const empty = plan.items.length === 0;
+  const incomplete = empty && plan.errors.length > 0;
 
   const apply = useMutation(async () => {
     await api().management.applyAdoption(plan, Array.from(selected));
@@ -51,7 +53,7 @@ export function AdoptionDialog({ plan, onClose }: { plan: AdoptionPlan; onClose:
       description="These were added to an app directly. Move them into mcpx and every app shares one copy, with your settings kept."
       size="lg"
       dismissible={!apply.pending}
-      footer={plan.items.length > 0 ? (
+      footer={!empty ? (
         <>
           <span className="adoption__count">{selected.size} selected</span>
           <Button variant="ghost" onClick={onClose} disabled={apply.pending}>Cancel</Button>
@@ -60,9 +62,11 @@ export function AdoptionDialog({ plan, onClose }: { plan: AdoptionPlan; onClose:
       ) : <Button variant="primary" onClick={onClose}>Done</Button>}
     >
       <div className="form-stack">
-        {plan.items.length === 0 ? (
+        {incomplete && <InlineAlert tone="warning" title="Couldn't finish looking for existing setups" />}
+        {empty && !incomplete && (
           <EmptyState size="sm" icon={CheckCircle2} title="You're all caught up" description="Nothing found that isn't already managed by mcpx." />
-        ) : (
+        )}
+        {!empty && (
           <div className="adoption__items">
             {plan.items.map((item) => (
               <Checkbox
@@ -86,7 +90,7 @@ export function AdoptionDialog({ plan, onClose }: { plan: AdoptionPlan; onClose:
           </div>
         )}
         {plan.errors.length > 0 && (
-          <details className="adoption__diagnostics">
+          <details className="adoption__diagnostics" open={incomplete}>
             <summary>{plural(plan.errors.length, "app")} couldn't be read</summary>
             <ul>{plan.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>
           </details>

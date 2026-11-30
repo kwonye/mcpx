@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { StatusReport } from "@mcpx/core";
 import { LogIn, Pencil, Trash2 } from "lucide-react";
-import { Badge, Button, EmptyState, InlineAlert, Section, StatusLabel, Switch } from "../../components/ui";
+import { Badge, Button, EmptyState, InlineAlert, Section, SkeletonList, StatusLabel, Switch } from "../../components/ui";
 import { isOAuthServer, syncedClients, transportLabel } from "../../lib/domain";
 import { formatTokens, plural } from "../../lib/format";
 import { PageBody, PageHeader } from "../../shell/PageHeader";
@@ -27,7 +27,11 @@ export function ServerDetail({ server, projects, loading, loadError, onEdit, onR
       <>
         <PageHeader title="Server" onBack={() => openServer(null)} backLabel="Back to servers" />
         <PageBody>
-          {loadError ?? (!loading && <EmptyState title="This server no longer exists" description="It may have been removed from another window or the command line." actions={<Button onClick={() => openServer(null)}>Back to servers</Button>} />)}
+          {loadError ?? (loading ? (
+            <SkeletonList rows={2} label="Loading server details" />
+          ) : (
+            <EmptyState title="This server no longer exists" description="It may have been removed from another window or the command line." actions={<Button onClick={() => openServer(null)}>Back to servers</Button>} />
+          ))}
         </PageBody>
       </>
     );
@@ -154,7 +158,7 @@ function BindingRow({ name, value }: { name: string; value: string }) {
     <>
       <dt className="mono">{name}</dt>
       <dd>
-        {kind === "plain" ? <span className="mono">{value}</span> : kind === "secret" ? <Badge>Secret</Badge> : <Badge tone="accent">Browser sign-in</Badge>}
+        {kind === "plain" ? <Badge>Plain text</Badge> : kind === "secret" ? <Badge>Secret</Badge> : <Badge tone="accent">Browser sign-in</Badge>}
       </dd>
     </>
   );

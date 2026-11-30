@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpCircle, Copy, Download, History, NotebookPen, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import type { Skill } from "@mcpx/core";
 import { Badge, Button, ConfirmDialog, Dialog, EmptyState, InlineAlert, Input, List, ListRow, Menu, SkeletonList, Textarea, useToast } from "../../components/ui";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
-import { useMutation } from "../../lib/query";
+import { useMutation, type MutationResult } from "../../lib/query";
 import { refreshAddons, useSkills } from "../../hooks/useAddons";
 
 // Agent Skills naming: lowercase words joined by single hyphens, at most 64 characters.
@@ -27,26 +27,48 @@ function template(id: string): string {
   return `---\nname: ${id}\ndescription: When to use ${id}.\n---\n\nWrite the instructions your AI apps should follow here.\n`;
 }
 
+interface SkillDraft {
+  id: string;
+  base: string;
+  text: string;
+  submitted?: string;
+}
+
+type SkillAction = "customize" | "update" | "rollback" | "pin" | "unpin";
+
 export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
   const skills = useSkills();
   const toast = useToast();
   const list = skills.data ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState<SkillDraft | null>(null);
   const [pendingSelect, setPendingSelect] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [deleting, setDeleting] = useState<Skill | null>(null);
+  const [skillErrors, setSkillErrors] = useState(() => new Map<string, string>());
 
-  const selected = list.find((skill) => skill.id === selectedId) ?? list[0];
-  const dirty = Boolean(selected && !selected.readOnly && draft !== selected.content);
+  const selected = list.find((skill) => skill.id === selectedId) ?? (draft ? undefined : list[0]);
+  const editorId = draft?.id ?? selected?.id;
+  const editable = Boolean(selected && !selected.readOnly);
+  const dirty = draft !== null;
+  const storedChanged = draft && selected && selected.content !== draft.base && selected.content !== draft.text;
+  const skillError = editorId && skillErrors.get(editorId);
+  const activeEditor = useRef({ id: editorId, dirty });
 
-  useEffect(() => {
-    if (selected) {
-      setSelectedId(selected.id);
-      setDraft(selected.content);
+  if (selected && selected.id !== selectedId) setSelectedId(selected.id);
+  if (draft && selected) {
+    // Acknowledge the submitted text without clearing edits made during the save.
+    if (draft.submitted === selected.content) {
+      setDraft(draft.text === selected.content ? null : { id: draft.id, base: selected.content, text: draft.text });
+    } else if (draft.submitted === undefined && draft.text === selected.content) {
+      setDraft(null);
     }
-  }, [selected?.id, selected?.content]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
+
+  useLayoutEffect(() => {
+    activeEditor.current = { id: editorId, dirty };
+  }, [editorId, dirty]);
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
@@ -60,36 +82,72 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
-  const save = useMutation(async () => {
-    if (!selected) return;
-    await api().skills.save(selected.id, draft);
+  const save = useMutation(async (draft: SkillDraft) => {
+    const { id, text } = draft;
+    setDraft({ ...draft, submitted: text });
+    try {
+      await api().skills.save(id, text);
+    } catch (error) {
+      setDraft((current) => current?.id === id && current.submitted === text ? { ...current, submitted: undefined } : current);
+      throw error;
+    }
     await refreshAddons();
-    toast.success(`Saved ${selected.id}`);
+    toast.success(`Saved ${id}`);
   });
 
-  const action = useMutation(async (kind: "customize" | "update" | "rollback" | "pin" | "unpin") => {
-    if (!selected) return;
+  const action = useMutation(async (id: string, kind: SkillAction) => {
     if (kind === "customize") {
-      const copy = await api().skills.customize(selected.id);
+      const startingEditor = activeEditor.current;
+      const copy = await api().skills.customize(id);
       await refreshAddons();
-      setSelectedId(copy.id);
+      // Follow the copy only if the original editor kept the selection.
+      if (activeEditor.current === startingEditor) select(copy.id);
       toast.success(`${copy.id} is now editable`);
       return;
     }
-    if (kind === "update") { await api().skills.update(selected.id); toast.success(`Updated ${selected.id}`); }
-    if (kind === "rollback") { await api().skills.rollback(selected.id); toast.success(`Rolled back ${selected.id}`); }
-    if (kind === "pin") { await api().skills.pin(selected.id); toast.success(`Pinned ${selected.id}`, "It won't update until you unpin it."); }
-    if (kind === "unpin") { await api().skills.unpin(selected.id); toast.success(`Unpinned ${selected.id}`); }
+    if (kind === "update") { await api().skills.update(id); toast.success(`Updated ${id}`); }
+    if (kind === "rollback") { await api().skills.rollback(id); toast.success(`Rolled back ${id}`); }
+    if (kind === "pin") { await api().skills.pin(id); toast.success(`Pinned ${id}`, "It won't update until you unpin it."); }
+    if (kind === "unpin") { await api().skills.unpin(id); toast.success(`Unpinned ${id}`); }
     await refreshAddons();
   });
 
+  function clearSkillError(id: string) {
+    setSkillErrors((current) => {
+      if (!current.has(id)) return current;
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  async function showSkillError(id: string, request: Promise<MutationResult<unknown>>) {
+    clearSkillError(id);
+    const result = await request;
+    if (!result.ok) setSkillErrors((current) => new Map(current).set(id, result.error));
+  }
+
+  function runSave() {
+    if (editable && draft && !save.pending) void showSkillError(draft.id, save.run(draft));
+  }
+
+  function runAction(kind: SkillAction) {
+    if (selected) void showSkillError(selected.id, action.run(selected.id, kind));
+  }
+
+  function openSkill(id: string | null) {
+    setDraft(null);
+    setSelectedId(id);
+  }
+
   function select(id: string) {
-    if (id === selected?.id) return;
-    if (dirty) {
+    const editor = activeEditor.current;
+    if (id === editor.id) return;
+    if (editor.dirty) {
       setPendingSelect(id);
       return;
     }
-    setSelectedId(id);
+    openSkill(id);
   }
 
   if (skills.error && !skills.data) return <InlineAlert tone="danger" title="Couldn't load skills">{errorMessage(skills.error)}</InlineAlert>;
@@ -103,7 +161,7 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
         <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>New skill</Button>
       </div>
 
-      {list.length === 0 ? (
+      {!editorId ? (
         <EmptyState icon={NotebookPen} title="No skills yet" description="Write your own, or install skills from a GitHub repo." actions={<Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>New skill</Button>} />
       ) : (
         <div className="skills">
@@ -120,57 +178,71 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
             ))}
           </List>
 
-          {selected && (
-            <section className="skills__editor" aria-label={`Edit ${selected.id}`}>
+          {editorId && (
+            <section className="skills__editor" aria-label={`Edit ${editorId}`}>
               <div className="skills__editor-head">
-                <h3 className="mono">{selected.id}</h3>
-                {selected.readOnly ? <Badge>Read-only</Badge> : dirty ? <Badge tone="accent">Unsaved</Badge> : null}
+                <h3 className="mono">{editorId}</h3>
+                {dirty ? <Badge tone="accent">Unsaved</Badge> : selected?.readOnly ? <Badge>Read-only</Badge> : null}
                 <div className="skills__editor-actions">
-                  {!selected.readOnly && <Button variant="primary" size="sm" loading={save.pending} disabled={!dirty} onClick={() => void save.run()}>Save</Button>}
+                  {editable && <Button variant="primary" size="sm" loading={save.pending} disabled={!dirty} onClick={runSave}>Save</Button>}
                   <Menu
-                    label={`More actions for ${selected.id}`}
+                    label={`More actions for ${editorId}`}
                     size="sm"
                     items={[
-                      selected.readOnly && { label: "Make an editable copy", icon: Copy, onSelect: () => void action.run("customize") },
-                      selected.readOnly && { label: "Check for update", icon: ArrowUpCircle, onSelect: () => void action.run("update") },
-                      selected.readOnly && { label: "Roll back", icon: History, onSelect: () => void action.run("rollback") },
-                      selected.readOnly && { label: "Pin this version", icon: Pin, onSelect: () => void action.run("pin") },
-                      selected.readOnly && { label: "Unpin", icon: PinOff, onSelect: () => void action.run("unpin") },
-                      !selected.readOnly && dirty && { label: "Discard changes", onSelect: () => setDraft(selected.content) },
-                      { label: "Delete", icon: Trash2, danger: true, separated: true, onSelect: () => setDeleting(selected) }
+                      selected?.readOnly && { label: "Make an editable copy", icon: Copy, onSelect: () => runAction("customize") },
+                      selected?.readOnly && { label: "Check for update", icon: ArrowUpCircle, onSelect: () => runAction("update") },
+                      selected?.readOnly && { label: "Roll back", icon: History, onSelect: () => runAction("rollback") },
+                      selected?.readOnly && { label: "Pin this version", icon: Pin, onSelect: () => runAction("pin") },
+                      selected?.readOnly && { label: "Unpin", icon: PinOff, onSelect: () => runAction("unpin") },
+                      dirty && { label: "Discard changes", onSelect: () => setDraft(null) },
+                      selected && { label: "Delete", icon: Trash2, danger: true, separated: true, onSelect: () => setDeleting(selected) }
                     ]}
                   />
                 </div>
               </div>
-              {selected.readOnly && (
-                <InlineAlert action={<Button size="sm" icon={Copy} loading={action.pending} onClick={() => void action.run("customize")}>Make editable copy</Button>}>
+              {selected?.readOnly && (
+                <InlineAlert action={<Button size="sm" icon={Copy} loading={action.pending} onClick={() => runAction("customize")}>Make editable copy</Button>}>
                   Installed from a source, so it updates with that source and can't be edited here.
                 </InlineAlert>
               )}
-              {(save.error || action.error) && <InlineAlert tone="danger" onDismiss={() => { save.reset(); action.reset(); }}>{save.error ?? action.error}</InlineAlert>}
+              {!selected && <InlineAlert tone="warning" title="Skill removed">You can still copy your unsaved draft.</InlineAlert>}
+              {storedChanged && (
+                <InlineAlert tone="warning" title="Stored version changed">
+                  <details>
+                    <summary>View stored version</summary>
+                    <Textarea label={`Stored contents of ${editorId}`} hideLabel mono readOnly value={selected.content} />
+                  </details>
+                  {editable && <p>Saving replaces the stored version with your draft.</p>}
+                </InlineAlert>
+              )}
+              {skillError && <InlineAlert tone="danger" onDismiss={() => clearSkillError(editorId)}>{skillError}</InlineAlert>}
               <Textarea
-                label={`Contents of ${selected.id}`}
+                label={`Contents of ${editorId}`}
                 hideLabel
                 className="skills__textarea"
                 mono
-                value={draft}
-                readOnly={selected.readOnly}
-                onChange={(event) => setDraft(event.target.value)}
+                value={draft?.text ?? selected?.content ?? ""}
+                readOnly={!editable}
+                onChange={(event) => {
+                  if (!selected || selected.readOnly) return;
+                  const text = event.target.value;
+                  setDraft({ id: selected.id, base: draft?.base ?? selected.content, text, submitted: draft?.submitted });
+                }}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "s") {
                     event.preventDefault();
-                    if (dirty) void save.run();
+                    runSave();
                   }
                 }}
               />
-              {!selected.readOnly && <p className="text-muted skills__hint">Keep the name and description lines at the top. Press {navigator.platform.includes("Mac") ? "⌘S" : "Ctrl+S"} to save.</p>}
+              {editable && <p className="text-muted skills__hint">Keep the name and description lines at the top. Press {navigator.platform.includes("Mac") ? "⌘S" : "Ctrl+S"} to save.</p>}
             </section>
           )}
         </div>
       )}
 
-      <NewSkillDialog open={creating} existing={list.map((skill) => skill.id)} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setSelectedId(id); }} />
-      <InstallSkillDialog open={installing} onClose={() => setInstalling(false)} onInstalled={(id) => { setInstalling(false); setSelectedId(id); }} />
+      <NewSkillDialog open={creating} existing={list.map((skill) => skill.id)} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); select(id); }} />
+      <InstallSkillDialog open={installing} onClose={() => setInstalling(false)} onInstalled={(id) => { setInstalling(false); select(id); }} />
       <ConfirmDialog
         open={pendingSelect !== null}
         title="Discard unsaved changes?"
@@ -179,8 +251,7 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
         cancelLabel="Keep editing"
         destructive
         onConfirm={() => {
-          if (selected) setDraft(selected.content);
-          setSelectedId(pendingSelect);
+          openSkill(pendingSelect);
           setPendingSelect(null);
         }}
         onCancel={() => setPendingSelect(null)}
@@ -196,7 +267,8 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
           await api().skills.delete(deleting.id);
           toast.success(`Deleted ${deleting.id}`);
           setDeleting(null);
-          setSelectedId(null);
+          setDraft((current) => current?.id === deleting.id ? null : current);
+          setSelectedId((current) => current === deleting.id ? null : current);
           await refreshAddons();
         }}
         onCancel={() => setDeleting(null)}

@@ -21,23 +21,32 @@ const PHASE: Record<Operation["phase"], { label: string; tone: Tone }> = {
 
 const VISIBLE = 8;
 
+function canRollback(operation: Operation): boolean {
+  return operation.undoable === true && (operation.phase === "complete" || operation.phase === "recovery-required");
+}
+
 /** The operations log: what mcpx changed in your apps, with undo for adoptions. */
 export function ActivitySection({ operations }: { operations: Operation[] }) {
   const id = useId();
   const listId = `${id}-list`;
   const toast = useToast();
   const [showAll, setShowAll] = useState(false);
-  const [undoing, setUndoing] = useState<Operation | null>(null);
+  const [undoingId, setUndoingId] = useState<string | null>(null);
+  const undoing = operations.find((operation) => operation.id === undoingId && canRollback(operation));
+  if (undoingId !== null && !undoing) setUndoingId(null);
   const undoingTime = relativeTime(undoing?.startedAt);
   const sorted = [...operations].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-  const shown = showAll ? sorted : sorted.slice(0, VISIBLE);
+  const collapsed = sorted.filter((operation, index) =>
+    index < VISIBLE || (operation.phase === "recovery-required" && canRollback(operation))
+  );
+  const shown = showAll ? sorted : collapsed;
 
   return (
     <Section
       title="Recent activity"
       description="Changes mcpx made to your apps. Moves can be undone."
       variant="plain"
-      actions={sorted.length > VISIBLE ? (
+      actions={sorted.length > collapsed.length ? (
         <Button size="sm" variant="ghost" aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll((value) => !value)}>
           {showAll ? "Show less" : `Show all ${sorted.length}`}
         </Button>
@@ -50,7 +59,6 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
           <List label="Recent activity">
             {shown.map((operation) => {
               const phase = PHASE[operation.phase] ?? { label: operation.phase, tone: "neutral" as Tone };
-              const canUndo = operation.undoable && (operation.phase === "complete" || operation.phase === "recovery-required");
               const labelId = `${id}-${operation.id}-label`;
               const timeId = `${id}-${operation.id}-time`;
               const relative = relativeTime(operation.startedAt);
@@ -67,8 +75,8 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
                     </>
                   ) : undefined}
                   meta={<StatusLabel tone={phase.tone} pulse={operation.phase === "applying"}>{phase.label}</StatusLabel>}
-                  trailing={canUndo ? (
-                    <Button size="sm" aria-describedby={relative ? `${labelId} ${timeId}` : labelId} onClick={() => setUndoing(operation)}>
+                  trailing={canRollback(operation) ? (
+                    <Button size="sm" aria-describedby={relative ? `${labelId} ${timeId}` : labelId} onClick={() => setUndoingId(operation.id)}>
                       {operation.phase === "recovery-required" ? "Recover" : "Undo"}
                     </Button>
                   ) : undefined}
@@ -84,7 +92,7 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
         </div>
       )}
       <ConfirmDialog
-        open={undoing !== null}
+        open={undoing !== undefined}
         title={undoing?.phase === "recovery-required" ? "Recover this change?" : "Undo this change?"}
         message={(
           <>
@@ -104,9 +112,9 @@ export function ActivitySection({ operations }: { operations: Operation[] }) {
           await api().management.rollback(undoing.id);
           await Promise.all([invalidate(MANAGEMENT_KEY), refreshStatus(), refreshAddons()]);
           toast.success("Change undone");
-          setUndoing(null);
+          setUndoingId((current) => current === undoing.id ? null : current);
         }}
-        onCancel={() => setUndoing(null)}
+        onCancel={() => setUndoingId(null)}
       />
     </Section>
   );

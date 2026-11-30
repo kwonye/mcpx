@@ -13,6 +13,11 @@ function renderServers() {
   return renderWithProviders(<><ServersView /><SignInHost /></>);
 }
 
+function OpenDetail() {
+  const { openServer } = useNavigation();
+  return <button onClick={() => openServer("github")}>Select github</button>;
+}
+
 describe("ServersView", () => {
   beforeEach(() => {
     api = installApi((mock) => {
@@ -140,12 +145,81 @@ describe("ServersView", () => {
     expect(await screen.findByRole("list", { name: "Servers" })).toBeInTheDocument();
   });
 
-  it("keeps the detail route and offers a retry when its status cannot load", async () => {
-    function OpenDetail() {
-      const { openServer } = useNavigation();
-      return <button onClick={() => openServer("github")}>Select github</button>;
+  it.each(["populated", "empty"])("marks the %s cached inventory stale until a read-only retry succeeds", async (inventory) => {
+    const populated = inventory === "populated";
+    const report = statusReport({ servers: populated ? [server("github"), server("slack")] : [] });
+    api.status.get.mockResolvedValue(report);
+    renderServers();
+    if (populated) {
+      fireEvent.change(await screen.findByRole("searchbox", { name: "Search servers" }), { target: { value: "git" } });
+    } else {
+      expect(await screen.findByText("Add your first server")).toBeInTheDocument();
     }
 
+    const diagnosticMarker = "inert-inventory-refresh-marker";
+    api.status.get.mockRejectedValueOnce(populated ? new Error(diagnosticMarker) : diagnosticMarker);
+    await act(async () => { await invalidate(STATUS_KEY); });
+
+    const warning = screen.getByText("Couldn't refresh your servers").closest('[role="status"]')!;
+    expect(warning).toHaveTextContent(populated ? "Showing the last loaded inventory." : "The last loaded inventory was empty.");
+    expect(screen.queryByText(diagnosticMarker, { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("Add your first server")).not.toBeInTheDocument();
+    if (populated) {
+      expect(screen.getByRole("searchbox", { name: "Search servers" })).toHaveValue("git");
+      const list = screen.getByRole("list", { name: "Servers" });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+      expect(within(list).getByRole("button", { name: /^github, / })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("list", { name: "Servers" })).not.toBeInTheDocument();
+    }
+
+    let resolveRetry!: (value: ReturnType<typeof statusReport>) => void;
+    api.status.get.mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve; }));
+    fireEvent.click(within(warning).getByRole("button", { name: "Try again" }));
+    expect(warning).toBeInTheDocument();
+    expect(screen.queryByText(diagnosticMarker, { exact: false })).not.toBeInTheDocument();
+    expect(api.status.get).toHaveBeenCalledTimes(3);
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    expect(api.status.tokenCounts).toHaveBeenCalledTimes(1);
+    for (const action of [api.servers.add, api.servers.update, api.servers.remove, api.servers.setEnabled]) {
+      expect(action).not.toHaveBeenCalled();
+    }
+
+    await act(async () => { resolveRetry(report); });
+    expect(warning).not.toBeInTheDocument();
+    expect(screen.queryByText(diagnosticMarker, { exact: false })).not.toBeInTheDocument();
+    if (populated) {
+      expect(screen.getByRole("searchbox", { name: "Search servers" })).toHaveValue("git");
+      expect(screen.getByRole("button", { name: /^github, / })).toBeInTheDocument();
+    } else {
+      expect(screen.getByText("Add your first server")).toBeInTheDocument();
+    }
+  });
+
+  it.each(["known", "missing"])("announces initial detail loading before resolving a %s server", async (result) => {
+    let resolveStatus!: (value: ReturnType<typeof statusReport>) => void;
+    api.status.get.mockReturnValue(new Promise((resolve) => { resolveStatus = resolve; }));
+    renderWithProviders(<><OpenDetail /><ServersView /></>);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Select github" }));
+    });
+
+    const loading = screen.getByRole("status", { name: "Loading server details" });
+    expect(screen.getByRole("button", { name: "Back to servers" })).toBeInTheDocument();
+    expect(screen.queryByText("This server no longer exists")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveStatus(statusReport({ servers: result === "known" ? [server("github")] : [] }));
+    });
+    expect(loading).not.toBeInTheDocument();
+    if (result === "known") {
+      expect(screen.getByRole("heading", { name: "github", level: 1 })).toBeInTheDocument();
+    } else {
+      expect(screen.getByText("This server no longer exists")).toBeInTheDocument();
+    }
+  });
+
+  it("keeps the detail route and offers a retry when its status cannot load", async () => {
     api.status.get.mockRejectedValueOnce(new Error("Status unavailable"));
     renderWithProviders(<><OpenDetail /><ServersView /></>);
     fireEvent.click(screen.getByRole("button", { name: "Select github" }));
@@ -228,6 +302,29 @@ describe("ServersView", () => {
     expect(await screen.findByText("Removed github")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Servers", level: 1 })).toBeInTheDocument();
   });
+
+  it.each([
+    { kind: "header", region: "Headers", key: "X-Fixture", spec: { transport: "http", url: "https://fixture.invalid/mcp" } },
+    { kind: "env", region: "Environment variables", key: "FIXTURE", spec: { transport: "stdio", command: "fixture" } }
+  ])("shows $kind binding keys and storage types without exposing values", async ({ region, kind, key, spec }) => {
+    const sentinel = "fake-literal-binding-sentinel";
+    api.status.get.mockResolvedValue(statusReport({
+      servers: [server("github", { spec, authBindings: [
+        { kind, key, value: sentinel },
+        { kind, key: "FIXTURE_SECRET", value: "secret://fake-binding-reference" },
+        ...(kind === "header" ? [{ kind, key: "Authorization", value: "oauth://fake-binding-reference" }] : [])
+      ] })]
+    }));
+    const { container } = renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: /^github, / }));
+    const bindings = within(screen.getByRole("region", { name: region }));
+    expect(container.innerHTML).not.toContain(sentinel);
+    expect(container.innerHTML).not.toContain("fake-binding-reference");
+    expect(bindings.getByText(key)).toBeInTheDocument();
+    expect(bindings.getByText("Plain text")).toBeInTheDocument();
+    expect(bindings.getByText("Secret")).toBeInTheDocument();
+    if (kind === "header") expect(bindings.getByText("Browser sign-in")).toBeInTheDocument();
+  });
 });
 
 describe("Add server flow", () => {
@@ -256,7 +353,8 @@ describe("Add server flow", () => {
     expect(request.name).toBe("notion");
     expect(request.spec.env).toEqual({ NOTION_TOKEN: "secret://auth_notion_env_notion_token", REGION: "eu" });
     expect(request.secrets).toEqual({ auth_notion_env_notion_token: "abc" });
-    expect(await screen.findByRole("dialog", { name: "notion is ready" })).toBeInTheDocument();
+    const done = await screen.findByRole("dialog", { name: "notion was saved" });
+    expect(within(done).getByText("No apps were updated.")).toBeInTheDocument();
   });
 
   it("shows parse errors inline", async () => {
@@ -291,7 +389,8 @@ describe("Add server flow", () => {
     fireEvent.change(within(signIn).getByLabelText("Token or API key"), { target: { value: "lin_123" } });
     fireEvent.click(within(signIn).getByRole("button", { name: "Save token" }));
     await waitFor(() => expect(api.auth.configure).toHaveBeenCalledWith({ serverName: "linear", headerName: "Authorization", authValue: "lin_123" }));
-    expect(await screen.findByRole("dialog", { name: "linear is ready" })).toBeInTheDocument();
+    const done = await screen.findByRole("dialog", { name: "linear was saved" });
+    expect(within(done).getByText("No apps were updated. You're signed in.")).toBeInTheDocument();
   });
 
   it("opens from a popover intent", async () => {

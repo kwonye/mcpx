@@ -6,6 +6,7 @@
  * receives secret values, so an existing secret row starts blank and a blank
  * secret means "keep the existing secret". Only removing the row deletes it.
  */
+import { z } from "zod";
 import type { StatusAuthBinding, UpstreamServerSpec } from "@mcpx/core";
 
 export type BindingKind = "env" | "header";
@@ -73,7 +74,7 @@ export function secretNameFor(serverName: string, kind: BindingKind, key: string
 export interface BuiltEntries {
   record: Record<string, string> | undefined;
   secrets: Record<string, string>;
-  /** Row id -> message, for inline display. */
+  /** Key errors use the row id. Value errors use the row id with a ".value" suffix. */
   errors: Record<string, string>;
 }
 
@@ -108,12 +109,12 @@ export function buildEntries(serverName: string, kind: BindingKind, rows: KeyVal
       } else if (row.originalRef) {
         record[key] = row.originalRef;
       } else {
-        errors[row.id] = "Enter a value.";
+        errors[`${row.id}.value`] = "Enter a value.";
       }
       continue;
     }
     if (!row.value && row.originalRef) {
-      errors[row.id] = "Enter the value to store it as plain text.";
+      errors[`${row.id}.value`] = "Enter the value to store it as plain text.";
       continue;
     }
     record[key] = row.value;
@@ -144,7 +145,9 @@ export interface BuiltSpec {
   errors: Record<string, string>;
 }
 
-/** Field errors use keys "url", "command" and row ids. */
+const httpEndpoint = z.url().regex(/^https?:\/\/\S+$/i);
+
+/** Field errors use "url", "command" and the binding error keys from buildEntries. */
 export function buildSpec(serverName: string, draft: ServerDraft): BuiltSpec {
   const kind: BindingKind = draft.transport === "http" ? "header" : "env";
   const entries = buildEntries(serverName, kind, draft.rows);
@@ -153,7 +156,7 @@ export function buildSpec(serverName: string, draft: ServerDraft): BuiltSpec {
   if (draft.transport === "http") {
     const url = draft.url.trim();
     if (!url) errors.url = "Enter the server URL.";
-    else if (!/^https?:\/\/\S+$/i.test(url)) errors.url = "Use a full http:// or https:// URL.";
+    else if (!httpEndpoint.safeParse(url).success) errors.url = "Use a full http:// or https:// URL.";
     spec = { transport: "http", url, ...(entries.record ? { headers: entries.record } : {}) };
   } else {
     const command = draft.command.trim();

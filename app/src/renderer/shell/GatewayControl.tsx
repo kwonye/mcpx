@@ -1,5 +1,5 @@
-import { Play, Square } from "lucide-react";
-import { Button, IconButton, StatusDot, Tooltip } from "../components/ui";
+import { Play, RotateCw, Square } from "lucide-react";
+import { Button, IconButton, StatusDot, Tooltip, type Tone } from "../components/ui";
 import { api } from "../lib/api";
 import { useMutation } from "../lib/query";
 import { refreshStatus, useStatus } from "../hooks/useServers";
@@ -8,6 +8,9 @@ import { refreshStatus, useStatus } from "../hooks/useServers";
 export function useGatewayToggle() {
   const status = useStatus();
   const running = status.data?.daemon.running;
+  const known = status.data !== undefined;
+  const failed = status.error != null;
+  const tone: Tone = failed ? "warning" : running ? "success" : "neutral";
   const toggle = useMutation(async () => {
     try {
       if (running) await api().gateway.stop();
@@ -18,20 +21,30 @@ export function useGatewayToggle() {
       await refreshStatus();
     }
   });
-  return { running, known: status.data !== undefined, toggle };
+  return {
+    running,
+    known,
+    failed,
+    checking: !known && !failed,
+    fetching: status.fetching,
+    lastKnown: failed && known ? `Last known: ${running ? "Running" : "Stopped"}` : null,
+    tone,
+    retry: status.refetch,
+    toggle
+  };
 }
 
 export function GatewayControl({ compact = false }: { compact?: boolean }) {
-  const { running, known, toggle } = useGatewayToggle();
-  const label = !known ? "Checking gateway" : running ? "Gateway running" : "Gateway stopped";
+  const { running, known, failed, checking, fetching, lastKnown, tone, retry, toggle } = useGatewayToggle();
+  const label = lastKnown ?? (failed ? "Gateway unavailable" : checking ? "Checking gateway" : running ? "Gateway running" : "Gateway stopped");
 
   return (
     <div className="gateway-control">
       <div className="gateway-control__line">
         <Tooltip content="The local gateway connects your AI apps to every server you add here." side="top" align="start">
           <span className="gateway-control__status" tabIndex={0}>
-            <StatusDot tone={!known ? "neutral" : running ? "success" : "neutral"} pulse={!known} />
-            <span>{label}</span>
+            <StatusDot tone={tone} pulse={checking} />
+            <span role="status">{label}</span>
           </span>
         </Tooltip>
         {known && (compact ? (
@@ -48,6 +61,11 @@ export function GatewayControl({ compact = false }: { compact?: boolean }) {
           </Button>
         ))}
       </div>
+      {failed && (
+        <Button size="sm" variant="ghost" icon={RotateCw} loading={fetching} onClick={() => void retry()}>
+          Retry gateway status
+        </Button>
+      )}
       {toggle.error && (
         <p className="gateway-control__error" role="alert">
           {toggle.error}{" "}

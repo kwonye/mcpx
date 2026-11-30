@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, RefreshCw, RotateCw, ScanSearch } from "lucide-react";
 import type { StatusReport } from "@mcpx/core";
 import { Badge, Button, InlineAlert, List, ListRow, Menu, Section, SkeletonList, StatusLabel, useToast } from "../../components/ui";
 import type { AdoptionPlan, HarnessInstallation, SyncMode } from "../../../shared/ipc-contract";
 import { api } from "../../lib/api";
-import { CLIENT_NAMES, clientName, deriveClientState, type ClientState } from "../../lib/domain";
+import { clientName, deriveClientState, type ClientState } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import { plural, relativeTime, tildify } from "../../lib/format";
 import { invalidate, useMutation } from "../../lib/query";
@@ -25,6 +25,7 @@ export interface ClientEntry {
   projectPath?: string;
   mode?: SyncMode;
   lastSyncAt?: string;
+  lastSyncFailed?: boolean;
   configPath?: string;
   serverCount?: number;
   harnessId?: string;
@@ -57,6 +58,7 @@ export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: 
       mode: harness.mode,
       // The last attempt may have failed; only claim a past sync in watch-only mode if it succeeded.
       lastSyncAt: watching && sync?.status !== "SYNCED" ? undefined : sync?.lastSyncAt,
+      lastSyncFailed: sync?.status === "ERROR",
       configPath: harness.configPath ?? undefined,
       // Status report client ids are installation ids (`installationAdapters`), not harness ids.
       serverCount: report ? serverCountFor(report, harness.id) : undefined
@@ -66,8 +68,11 @@ export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: 
 
 /** Fallback when the management service is unreachable: the status report's client list. */
 export function entriesFromStatus(report: StatusReport): ClientEntry[] {
-  const ids = new Set<string>([...Object.keys(CLIENT_NAMES), ...Object.keys(report.clients ?? {})]);
-  for (const server of report.servers) for (const client of server.clients) ids.add(client.clientId);
+  const ids = new Set(Object.keys(report.clients));
+  // Unmanaged mappings can be emitted for every catalog adapter, even without an install.
+  for (const server of report.servers) {
+    for (const client of server.clients) if (client.managed) ids.add(client.clientId);
+  }
   return [...ids].map((id) => {
     const config = (report.clients as Record<string, ClientConfig>)[id];
     return {
@@ -76,6 +81,7 @@ export function entriesFromStatus(report: StatusReport): ClientEntry[] {
       state: deriveClientState(config),
       detected: config?.status !== "SKIPPED",
       lastSyncAt: config?.lastSyncAt,
+      lastSyncFailed: config?.status === "ERROR",
       configPath: config?.configPath,
       serverCount: serverCountFor(report, id)
     };
@@ -93,6 +99,7 @@ export function ClientsView() {
   const snapshot = useManagementSnapshot();
   const toast = useToast();
   const [plan, setPlan] = useState<AdoptionPlan | null>(null);
+  const adoptionReviewActive = useRef(false);
   const [failures, setFailures] = useState<Array<{ clientId: string; message?: string }>>([]);
 
   const entries = useMemo(() => {
@@ -112,14 +119,26 @@ export function ClientsView() {
     if (failed.length === 0) toast.success("Sync complete", synced > 0 ? `${plural(synced, "app")} up to date. Restart open apps to pick up changes.` : undefined);
   });
 
-  const scan = useMutation(async (harnesses?: string[]) => {
-    setPlan(await api().management.planAdoption(harnesses));
-  });
+  const scan = useMutation((harnesses?: string[]) => api().management.planAdoption(harnesses));
+  async function reviewAdoption(harnesses?: string[]) {
+    // Hold the request through the review so another entry point cannot replace its plan.
+    if (adoptionReviewActive.current) return;
+    adoptionReviewActive.current = true;
+    const result = await scan.run(harnesses);
+    if (result.ok) setPlan(result.value);
+    else adoptionReviewActive.current = false;
+  }
+
+  function closeAdoptionReview() {
+    adoptionReviewActive.current = false;
+    setPlan(null);
+  }
+
   const { intent, clearIntent } = useNavigation();
   useEffect(() => {
     if (intent?.type !== "find-existing") return;
     clearIntent();
-    void scan.run();
+    void reviewAdoption();
   }, [intent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nothingYet = !snapshot.data && !status.data;
@@ -133,7 +152,7 @@ export function ClientsView() {
         description="The AI apps on this computer that mcpx keeps connected to your servers and skills."
         actions={
           <>
-            <Button icon={ScanSearch} loading={scan.pending} onClick={() => void scan.run()}>Find existing setups</Button>
+            <Button icon={ScanSearch} loading={scan.pending} onClick={() => void reviewAdoption()}>Find existing setups</Button>
             <Button variant="primary" icon={RefreshCw} loading={sync.pending} onClick={() => void sync.run()}>Sync now</Button>
           </>
         }
@@ -147,9 +166,15 @@ export function ClientsView() {
               {failures.map((failure) => `${clientName(failure.clientId)}: ${failure.message ?? "unknown error"}`).join(" · ")}
             </InlineAlert>
           )}
-          {Boolean(snapshot.error) && !snapshot.data && status.data && (
-            <InlineAlert tone="warning" title="The background service isn't responding" action={<Button size="sm" icon={RotateCw} onClick={() => void snapshot.refetch()}>Retry</Button>}>
-              Showing what mcpx last knew. {errorMessage(snapshot.error)}
+          {snapshot.error != null && (snapshot.data || status.data) && (
+            <InlineAlert
+              tone="warning"
+              title="The background service isn't responding"
+              action={<Button size="sm" icon={RotateCw} loading={snapshot.fetching} onClick={() => void snapshot.refetch()}>
+                {snapshot.fetching ? "Retrying…" : "Retry"}
+              </Button>}
+            >
+              {snapshot.data ? "Showing the last loaded clients and activity." : `Showing what mcpx last knew. ${errorMessage(snapshot.error)}`}
             </InlineAlert>
           )}
           {failed ? (
@@ -163,7 +188,7 @@ export function ClientsView() {
               <Section title="On this computer" description="mcpx writes your servers and skills into these apps." variant="plain">
                 {installed.length > 0 ? (
                   <List label="Installed apps">
-                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} countUnavailable={countUnavailable} onScan={() => void scan.run(entry.harnessId ? [entry.harnessId] : undefined)} />)}
+                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} countUnavailable={countUnavailable} onScan={() => void reviewAdoption(entry.harnessId ? [entry.harnessId] : undefined)} />)}
                   </List>
                 ) : (
                   <p className="text-muted">No supported apps found yet. Install one, then choose Sync now.</p>
@@ -179,14 +204,14 @@ export function ClientsView() {
           )}
         </div>
       </PageBody>
-      {plan && <AdoptionDialog plan={plan} onClose={() => setPlan(null)} />}
+      {plan && <AdoptionDialog key={plan.id} plan={plan} onClose={closeAdoptionReview} />}
     </>
   );
 }
 
 function ClientRow({ entry, countUnavailable, onScan }: { entry: ClientEntry; countUnavailable?: boolean; onScan?: () => void }) {
   const toast = useToast();
-  const synced = relativeTime(entry.lastSyncAt);
+  const syncTime = relativeTime(entry.lastSyncAt);
   const setMode = useMutation(async (mode: SyncMode) => {
     if (!entry.harnessId) return;
     await api().management.setHarnessMode(entry.harnessId, mode);
@@ -195,12 +220,12 @@ function ClientRow({ entry, countUnavailable, onScan }: { entry: ClientEntry; co
   });
 
   const location = entry.projectPath ? tildify(entry.projectPath) : entry.configPath ? tildify(entry.configPath) : null;
-  const syncLabel = entry.mode === "observe" ? "previously synced" : "synced";
+  const syncLabel = entry.lastSyncFailed ? "sync attempted" : entry.mode === "observe" ? "previously synced" : "synced";
   const countLabel = entry.serverCount === undefined
     ? (countUnavailable ? "Server count unavailable" : "Loading server count…")
     : (entry.serverCount === 0 ? "No servers yet" : plural(entry.serverCount, "server"));
   const subtitle = entry.detected
-    ? [countLabel, synced ? `${syncLabel} ${synced}` : null, location].filter(Boolean).join(" · ")
+    ? [countLabel, syncTime ? `${syncLabel} ${syncTime}` : null, location].filter(Boolean).join(" · ")
     : entry.state.detail;
 
   return (

@@ -18,7 +18,7 @@ export function InstalledTab({ onDiscover }: { onDiscover: () => void }) {
 
   const install = useMutation(async () => {
     const plugin = await api().plugins.install(source.trim());
-    setSource("");
+    setSource((current) => current === source ? "" : current);
     await refreshAddons();
     toast.success(`Installed ${plugin.name}`);
   });
@@ -49,7 +49,13 @@ export function InstalledTab({ onDiscover }: { onDiscover: () => void }) {
       </form>
 
       {plugins.error && !plugins.data ? (
-        <InlineAlert tone="danger" title="Couldn't load plugins">{errorMessage(plugins.error)}</InlineAlert>
+        <InlineAlert
+          tone="danger"
+          title="Couldn't load plugins"
+          action={<Button size="sm" loading={plugins.fetching} onClick={() => void plugins.refetch()}>Try again</Button>}
+        >
+          {errorMessage(plugins.error)}
+        </InlineAlert>
       ) : plugins.loading ? (
         <SkeletonList rows={3} label="Loading plugins" />
       ) : list.length === 0 ? (

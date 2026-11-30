@@ -15,6 +15,7 @@ import "./Popover.css";
 export function Popover() {
   const { status, servers, gatewayRunning, tokens } = useServers();
   const gateway = useGatewayToggle();
+  const gatewayLabel = gateway.lastKnown ?? (gateway.failed ? "Unavailable" : gateway.checking ? "Checking…" : gateway.running ? "Running" : "Stopped");
   const sorted = useMemo(() => sortByAttention(servers), [servers]);
   const attention = sorted.filter((server) => needsAttention(server.state));
   const rest = sorted.filter((server) => !needsAttention(server.state));
@@ -27,8 +28,18 @@ export function Popover() {
       <header className="popover__header">
         <Wordmark />
         <div className="popover__gateway">
-          <StatusDot tone={!gateway.known ? "neutral" : gateway.running ? "success" : "neutral"} pulse={!gateway.known} />
-          <span>{!gateway.known ? "Checking…" : gateway.running ? "Running" : "Stopped"}</span>
+          <StatusDot tone={gateway.tone} pulse={gateway.checking} />
+          <span role="status">{gatewayLabel}</span>
+          {gateway.lastKnown && (
+            <IconButton
+              icon={RotateCw}
+              size="sm"
+              label="Retry gateway status"
+              loading={gateway.fetching}
+              onClick={() => void gateway.retry()}
+              tooltipSide="bottom"
+            />
+          )}
           {gateway.known && (
             <IconButton
               icon={Power}
@@ -55,9 +66,9 @@ export function Popover() {
       )}
 
       <div className="popover__body">
-        {status.error && !status.data ? (
+        {gateway.failed && !gateway.known ? (
           <div className="popover__notice">
-            <InlineAlert tone="danger" title="Couldn't reach mcpx" action={<Button size="sm" icon={RotateCw} onClick={() => void status.refetch()}>Retry</Button>}>
+            <InlineAlert tone="danger" title="Couldn't reach mcpx" action={<Button size="sm" icon={RotateCw} loading={gateway.fetching} onClick={() => void gateway.retry()}>Retry</Button>}>
               {errorMessage(status.error)}
             </InlineAlert>
           </div>

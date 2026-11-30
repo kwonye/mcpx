@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Operation } from "../../src/shared/ipc-contract";
 import { ActivitySection } from "../../src/renderer/views/clients/ActivitySection";
+import { ToastProvider } from "../../src/renderer/components/ui";
 import { installApi, renderWithProviders, type TestApi } from "./helpers";
 
 let api: TestApi;
@@ -21,6 +22,58 @@ function operations(count: number): Operation[] {
 
 describe("Recent activity", () => {
   beforeEach(() => { api = installApi(); });
+
+  it.each(["rolled back", "no longer undoable", "removed"] as const)("A1 closes a pending Undo when the selected operation is %s", (change) => {
+    const original = operations(2);
+    const [selected, other] = original;
+    const refreshed: Operation[] = change === "removed" ? [other] : [
+      { ...selected, phase: change === "rolled back" ? "rolled-back" : selected.phase, undoable: change !== "no longer undoable" },
+      other
+    ];
+    const activity = (entries: Operation[]) => <ToastProvider><ActivitySection operations={entries} /></ToastProvider>;
+    const { rerender } = render(activity(original));
+    fireEvent.click(screen.getAllByRole("button", { name: "Undo", exact: true })[0]);
+    expect(screen.getByRole("alertdialog", { name: "Undo this change?" })).toBeVisible();
+
+    rerender(activity(refreshed));
+    expect(api.management.rollback).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Undo", exact: true })).toHaveLength(1);
+
+    rerender(activity(original));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(api.management.rollback).not.toHaveBeenCalled();
+  });
+
+  it("A2 shows older eligible Recover actions once in either view", () => {
+    const entries = operations(12).map((operation, index): Operation => ({
+      ...operation,
+      phase: [2, 9, 10].includes(index) ? "recovery-required" : "complete",
+      undoable: [2, 9, 11].includes(index)
+    }));
+    renderWithProviders(<ActivitySection operations={entries.reverse()} />);
+    const list = screen.getByRole("list", { name: "Recent activity" });
+    const recover = within(list).getAllByRole("button", { name: "Recover" });
+    expect(recover).toHaveLength(2);
+    expect(recover[0]).toHaveAccessibleDescription(/^Operation 3 /);
+    expect(recover[1]).toHaveAccessibleDescription(/^Operation 10 /);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(9);
+    expect(within(list).queryByText("Operation 11")).not.toBeInTheDocument();
+    expect(within(list).queryByText("Operation 12")).not.toBeInTheDocument();
+
+    fireEvent.click(recover[1]);
+    const dialog = screen.getByRole("alertdialog", { name: "Recover this change?" });
+    expect(within(dialog).getByText("Operation 10")).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(api.management.rollback).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all 12" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(12);
+    expect(within(list).getAllByText("Operation 10")).toHaveLength(1);
+    expect(within(list).getAllByRole("button", { name: "Recover" })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(within(list).getAllByText("Operation 10")).toHaveLength(1);
+  });
 
   it("exposes whether the full activity list is shown", () => {
     renderWithProviders(<ActivitySection operations={operations(10).reverse()} />);

@@ -120,6 +120,7 @@ export function ProjectsView() {
                 key={selected.path}
                 project={selected}
                 servers={servers}
+                showActions={visible.includes(selected)}
                 totalTokens={tokens.data?.gatewayRunning ? tokens.data.totalProjectTokens[selected.path] : undefined}
                 onRemove={() => setRemoving(selected)}
               />
@@ -140,7 +141,7 @@ export function ProjectsView() {
         }}
       />
       <ConfirmDialog
-        open={removing !== null}
+        open={removing !== null && (!needle || matchesProject(removing, needle))}
         title={`Remove ${removing?.name ?? "project"}?`}
         message="Its overrides are forgotten and everything goes back to your defaults in that folder. No files are deleted."
         confirmLabel="Remove"
@@ -155,17 +156,25 @@ export function ProjectsView() {
 interface ProjectDetailProps {
   project: ProjectConfig;
   servers: ReturnType<typeof useServers>["servers"];
+  showActions: boolean;
   totalTokens?: number;
   onRemove: () => void;
 }
 
-function ProjectDetail({ project, servers, totalTokens, onRemove }: ProjectDetailProps) {
+function ProjectDetail({ project, servers, showActions, totalTokens, onRemove }: ProjectDetailProps) {
   const plugins = usePlugins();
   const { openServer } = useNavigation();
   const disabled = new Set(project.disabledServers ?? []);
-  const overrides = Object.values(plugins.data ?? []).filter((plugin) => plugin.projectOverrides?.[project.path]).length + disabled.size;
+  const addOns = plugins.data ?? [];
+  const addOnsUnavailable = plugins.error != null;
+  const overrides = addOns.filter((plugin) => plugin.projectOverrides?.[project.path]).length + disabled.size;
+  const overrideSummary = addOnsUnavailable ? "Project overrides unavailable"
+    : plugins.loading ? "Loading project overrides…"
+    : overrides === 0 ? "Using your defaults" : plural(overrides, "override");
 
+  const [serverBeingSaved, setServerBeingSaved] = useState<string>();
   const toggleServer = useMutation(async (serverName: string, enabled: boolean) => {
+    setServerBeingSaved(serverName);
     await api().projects.setServerEnabled(project.path, serverName, enabled);
     await refreshStatus();
   });
@@ -177,14 +186,14 @@ function ProjectDetail({ project, servers, totalTokens, onRemove }: ProjectDetai
           <h2 className="projects__name">{project.name}</h2>
           <p className="mono-subtle text-muted">{project.path}</p>
         </div>
-        <Button size="sm" icon={Trash2} onClick={onRemove}>Remove</Button>
+        {showActions && <Button size="sm" icon={Trash2} onClick={onRemove}>Remove</Button>}
       </div>
       <p className="summary-line">
-        <span>{overrides === 0 ? "Using your defaults" : `${overrides} override${overrides === 1 ? "" : "s"}`}</span>
+        <span>{overrideSummary}</span>
         {totalTokens !== undefined && totalTokens > 0 && <span>{formatTokens(totalTokens)} tokens of context here</span>}
       </p>
 
-      {toggleServer.error && <InlineAlert tone="danger" onDismiss={toggleServer.reset}>{toggleServer.error}</InlineAlert>}
+      {toggleServer.error && <InlineAlert tone="danger" onDismiss={showActions ? toggleServer.reset : undefined}>{toggleServer.error}</InlineAlert>}
 
       <Section title="Servers" description="Turn a server off here to hide it from apps working in this folder." variant="plain">
         {servers.length === 0 ? (
@@ -201,11 +210,12 @@ function ProjectDetail({ project, servers, totalTokens, onRemove }: ProjectDetai
                   subtitle={!server.enabled
                     ? (disabled.has(server.name) ? "Off everywhere. Also set to off in this project." : "Off everywhere. Turn it on in Servers.")
                     : disabled.has(server.name) ? "Off in this project" : "On, same as everywhere"}
-                  trailing={server.enabled ? (
+                  trailing={!showActions ? undefined : server.enabled ? (
                     <Switch
                       checked={on}
                       label={`${server.name} in ${project.name}`}
-                      busy={toggleServer.pending}
+                      busy={toggleServer.pending && serverBeingSaved === server.name}
+                      disabled={toggleServer.pending && serverBeingSaved !== server.name}
                       onCheckedChange={(next) => void toggleServer.run(server.name, next)}
                     />
                   ) : (
@@ -221,21 +231,29 @@ function ProjectDetail({ project, servers, totalTokens, onRemove }: ProjectDetai
       </Section>
 
       <Section title="Add-ons" description="Plugins can be switched off for this folder only." variant="plain">
-        {plugins.loading ? (
-          <SkeletonList rows={2} label="Loading add-ons" />
-        ) : (plugins.data ?? []).length === 0 ? (
-          <p className="text-muted">No plugins installed.</p>
-        ) : (
-          <List label={`Add-ons in ${project.name}`}>
-            {(plugins.data ?? []).map((plugin) => <ProjectPluginRow key={plugin.id} plugin={plugin} project={project} />)}
-          </List>
+        {addOnsUnavailable && (
+          <InlineAlert
+            tone="warning"
+            title="Couldn't load add-ons"
+            action={showActions && <Button size="sm" icon={RotateCcw} loading={plugins.fetching} onClick={() => void plugins.refetch()}>
+              {plugins.fetching ? "Retrying…" : "Retry"}
+            </Button>}
+          >
+            {addOns.length > 0 && "Showing the last loaded add-ons."}
+          </InlineAlert>
         )}
+        {plugins.loading && <SkeletonList rows={2} label="Loading add-ons" />}
+        {addOns.length > 0 ? (
+          <List label={`Add-ons in ${project.name}`}>
+            {addOns.map((plugin) => <ProjectPluginRow key={plugin.id} plugin={plugin} project={project} showActions={showActions} />)}
+          </List>
+        ) : plugins.data && !addOnsUnavailable && <p className="text-muted">No plugins installed.</p>}
       </Section>
     </div>
   );
 }
 
-function ProjectPluginRow({ plugin, project }: { plugin: ManagedPlugin; project: ProjectConfig }) {
+function ProjectPluginRow({ plugin, project, showActions }: { plugin: ManagedPlugin; project: ProjectConfig; showActions: boolean }) {
   const override = plugin.projectOverrides?.[project.path];
   const on = plugin.enabled && (override?.enabled ?? true);
   const set = useMutation(async (enabled: boolean) => {
@@ -252,7 +270,7 @@ function ProjectPluginRow({ plugin, project }: { plugin: ManagedPlugin; project:
       leading={<span className="row-icon"><Puzzle size={15} strokeWidth={1.75} /></span>}
       title={<>{plugin.name}{override && <Badge tone="accent">Custom here</Badge>}</>}
       subtitle={!plugin.enabled ? "Off everywhere. Turn it on in Add-ons first." : override ? (on ? "On in this project" : "Off in this project") : "Same as everywhere"}
-      trailing={
+      trailing={showActions && (
         <>
           {override && <Button size="sm" variant="ghost" icon={RotateCcw} loading={reset.pending} onClick={() => void reset.run()}>Use default</Button>}
           <Switch
@@ -263,9 +281,9 @@ function ProjectPluginRow({ plugin, project }: { plugin: ManagedPlugin; project:
             onCheckedChange={(next) => void set.run(next)}
           />
         </>
-      }
+      )}
     >
-      {(set.error || reset.error) && <InlineAlert tone="danger" onDismiss={() => { set.reset(); reset.reset(); }}>{set.error ?? reset.error}</InlineAlert>}
+      {(set.error || reset.error) && <InlineAlert tone="danger" onDismiss={showActions ? () => { set.reset(); reset.reset(); } : undefined}>{set.error ?? reset.error}</InlineAlert>}
     </ListRow>
   );
 }

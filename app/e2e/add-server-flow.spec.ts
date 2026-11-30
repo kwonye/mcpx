@@ -21,9 +21,9 @@ test.describe("add server flow", () => {
       await expect(details.getByRole("textbox", { name: "Command" })).toHaveValue("echo");
       await details.getByRole("button", { name: "Add server" }).click();
 
-      const done = window.getByRole("dialog", { name: "e2etest is ready" });
+      const done = window.getByRole("dialog").getByRole("button", { name: "Done", exact: true });
       await expect(done).toBeVisible({ timeout: 15000 });
-      await done.getByRole("button", { name: "Done" }).click();
+      await done.click();
       await expect(window.getByRole("button", { name: /^e2etest, / })).toBeVisible();
 
       const saved = readConfig(sandbox).servers.e2etest;

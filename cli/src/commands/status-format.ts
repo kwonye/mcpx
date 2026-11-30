@@ -38,6 +38,10 @@ export function serverHealthEmoji(server: StatusServerEntry): string {
     return "⏸️";
   }
 
+  if (server.health === "error") {
+    return "❌";
+  }
+
   const managed = server.clients.filter((client) => client.managed);
   if (managed.length === 0) {
     return "⚠️";
@@ -100,7 +104,9 @@ export function printStatusReportText(report: StatusReport): void {
   process.stdout.write(`Gateway URL: ${report.gatewayUrl}\n`);
   process.stdout.write(`Daemon: ${daemonEmoji(report.daemon.running)} ${formatDaemonState(report.daemon)}\n`);
   process.stdout.write(`Upstream servers: ${report.upstreamCount}\n`);
-  if (report.daemon.running) {
+  if (report.fetchError !== undefined) {
+    process.stdout.write(`Token counts unavailable: ${report.fetchError}\n`);
+  } else if (report.daemon.running) {
     process.stdout.write(`Global active tokens: ${formatTokenApprox(report.totalGlobalTokens ?? 0)}\n`);
   }
 
@@ -113,16 +119,19 @@ export function printStatusReportText(report: StatusReport): void {
         : "";
       process.stdout.write(`- ${serverHealthEmoji(server)} ${server.name} (${server.transport})${tokenSuffix}\n`);
       process.stdout.write(`  state: ${server.enabled ? "enabled" : "disabled"}\n`);
+      if (server.enabled && server.health === "error") {
+        process.stdout.write("  upstream health: error\n");
+      }
       process.stdout.write(`  target: ${server.target}\n`);
       if (server.authBindings.length > 0) {
         process.stdout.write(`  auth: 🔐 ${formatAuthSummary(server.authBindings)}\n`);
       }
-      process.stdout.write("  synced configs:\n");
+      process.stdout.write("  managed configs:\n");
       printSyncedConfigBullets(server, "  ");
     }
   }
 
-  if (report.projects && Object.keys(report.projects).length > 0 && report.daemon.running) {
+  if (report.projects && Object.keys(report.projects).length > 0 && report.daemon.running && report.fetchError === undefined) {
     process.stdout.write("Project active tokens:\n");
     for (const project of Object.values(report.projects)) {
       const projectTokens = report.totalProjectTokens?.[project.path] ?? 0;
@@ -134,7 +143,7 @@ export function printStatusReportText(report: StatusReport): void {
   for (const client of new Set([...getAdapters().map(adapter => adapter.id), ...Object.keys(report.clients)])) {
     const state = report.clients[client];
     if (!state) {
-      process.stdout.write(`- ${clientStatusEmoji("SKIPPED")} ${client}: SKIPPED\n`);
+      process.stdout.write(`- ${client}: No recorded sync state\n`);
     } else {
       process.stdout.write(`- ${clientStatusEmoji(state.status)} ${client}: ${state.status}${state.message ? ` - ${state.message}` : ""}\n`);
     }

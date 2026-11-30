@@ -21,6 +21,49 @@ describe("ProjectsView", () => {
     });
   });
 
+  it("waits for add-ons before claiming defaults and retries the add-on read only", async () => {
+    const path = "/fixture/web";
+    api.status.get.mockResolvedValue(statusReport({ projects: { [path]: { name: "web", path, disabledServers: [] } } }));
+    const plugin = {
+      id: "fixture", name: "Fixture Plugin", version: "1", enabled: true,
+      projectOverrides: { [path]: { enabled: false } }, components: {},
+      discovered: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] }
+    };
+    const initial = Promise.withResolvers<(typeof plugin)[]>();
+    const retry = Promise.withResolvers<(typeof plugin)[]>();
+    api.plugins.list.mockReturnValueOnce(initial.promise).mockReturnValueOnce(retry.promise);
+    renderWithProviders(<ProjectsView />);
+
+    await screen.findByRole("status", { name: "Loading add-ons" });
+    const emptyClaims = /Using your defaults|No plugins installed\./;
+    expect.soft(screen.queryAllByText(emptyClaims)).toEqual([]);
+    expect.soft(screen.queryByText("Loading project overrides…")).toBeInTheDocument();
+
+    await act(async () => { initial.reject(new Error("Synthetic add-on read failure")); });
+    expect.soft(screen.queryAllByText(emptyClaims)).toEqual([]);
+    expect(screen.getByText("Project overrides unavailable")).toBeInTheDocument();
+    const notice = screen.getByText("Couldn't load add-ons").closest('[role="status"]') as HTMLElement;
+    const button = within(notice).getByRole("button", { name: "Retry" });
+    button.focus();
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    expect(within(notice).getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    expect(screen.queryByText(emptyClaims)).not.toBeInTheDocument();
+
+    await act(async () => { retry.resolve([plugin]); });
+    expect(screen.getByText("1 override")).toBeInTheDocument();
+    const addOns = screen.getByRole("list", { name: "Add-ons in web" });
+    expect(within(addOns).getByText("Custom here")).toBeInTheDocument();
+    expect(within(addOns).getByRole("switch", { name: "Fixture Plugin in web" })).not.toBeChecked();
+    expect(notice).not.toBeInTheDocument();
+    expect(api.plugins.list).toHaveBeenCalledTimes(2);
+    expect(api.status.get).toHaveBeenCalledTimes(1);
+    expect(api.plugins.setProjectOverride).not.toHaveBeenCalled();
+    expect(api.plugins.resetProjectOverride).not.toHaveBeenCalled();
+    for (const write of Object.values(api.projects)) expect(write).not.toHaveBeenCalled();
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+  });
+
   it("distinguishes loading, load failure and a successful empty retry", async () => {
     const empty = statusReport({ daemon: { running: false } });
     const initial = Promise.withResolvers<ReturnType<typeof statusReport>>();
@@ -103,6 +146,40 @@ describe("ProjectsView", () => {
     expect(within(servers).getByText(/Off everywhere/)).toBeInTheDocument();
     fireEvent.click(within(servers).getByRole("switch", { name: "postgres in web" }));
     await waitFor(() => expect(api.projects.setServerEnabled).toHaveBeenCalledWith("/Users/ana/src/web", "postgres", true));
+  });
+
+  it("marks only the saving server busy and serializes other switches through the status refresh", async () => {
+    const save = Promise.withResolvers<object>();
+    const refresh = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.projects.setServerEnabled.mockReturnValueOnce(save.promise);
+    renderWithProviders(<ProjectsView />);
+    const owner = await screen.findByRole("switch", { name: "github in web" });
+    const other = screen.getByRole("switch", { name: "postgres in web" });
+    api.status.get.mockReturnValueOnce(refresh.promise);
+    owner.focus();
+    fireEvent.click(owner);
+    expect(owner).toHaveFocus();
+    expect(owner).toHaveAttribute("aria-busy", "true");
+    expect(other).not.toHaveAttribute("aria-busy");
+    expect(other).toBeDisabled();
+    fireEvent.click(other);
+    fireEvent.click(owner);
+    expect(api.projects.setServerEnabled).toHaveBeenCalledExactlyOnceWith("/Users/ana/src/web", "github", false);
+
+    await act(async () => { save.resolve({}); });
+    expect(api.status.get).toHaveBeenCalledTimes(2);
+    expect(owner).toHaveAttribute("aria-busy", "true");
+    expect(other).toBeDisabled();
+    await act(async () => {
+      refresh.resolve(statusReport({
+        servers: [server("github"), server("postgres")],
+        projects: { "/Users/ana/src/web": { name: "web", path: "/Users/ana/src/web", disabledServers: ["github", "postgres"] } }
+      }));
+    });
+    expect(owner).not.toHaveAttribute("aria-busy");
+    expect(owner).not.toBeChecked();
+    expect(other).toBeEnabled();
+    expect(api.projects.setServerEnabled).toHaveBeenCalledTimes(1);
   });
 
   it("shows a globally off server as status with a Servers hand-off instead of a project switch", async () => {
@@ -277,6 +354,36 @@ describe("ProjectsView", () => {
       expect(await screen.findByRole("heading", { name: "portal" })).toBeInTheDocument();
       expect(search).toHaveValue("acme");
       expect(within(list).getByRole("button", { name: "portal, ~/work/acme/portal" })).toHaveAttribute("aria-current", "true");
+    });
+
+    it("hides actions for a project excluded by search and restores them on the same selection", async () => {
+      renderWithProviders(<ProjectsView />);
+      const list = await screen.findByRole("list", { name: "Projects" });
+      fireEvent.click(within(list).getByRole("button", { name: "web, ~/src/web" }));
+      const search = screen.getByRole("searchbox", { name: "Search projects" });
+      const expectActions = (visible: boolean) => {
+        expect(screen.queryAllByRole("switch")).toHaveLength(visible ? 3 : 0);
+        expect(screen.queryAllByRole("button", { name: /^(Remove|Use default|Manage in Servers: slack)$/ })).toHaveLength(visible ? 3 : 0);
+      };
+      await screen.findByRole("switch", { name: "context7 in web" });
+      expectActions(true);
+
+      fireEvent.change(search, { target: { value: "  WEB " } });
+      expectActions(true);
+      fireEvent.change(search, { target: { value: "portal" } });
+      expect(within(list).getByRole("button", { name: /^portal,/ })).toBeVisible();
+      expectActions(false);
+      fireEvent.change(search, { target: { value: "nope" } });
+      expect(screen.getByText("No matching projects")).toBeVisible();
+      expectActions(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(search).toHaveFocus();
+      expect(screen.getByRole("button", { name: "web, ~/src/web" })).toHaveAttribute("aria-current", "true");
+      expectActions(true);
+      for (const write of Object.values(api.projects)) expect(write).not.toHaveBeenCalled();
+      expect(api.plugins.setProjectOverride).not.toHaveBeenCalled();
+      expect(api.plugins.resetProjectOverride).not.toHaveBeenCalled();
     });
 
     it("shows a distinct no-results state that clears the search and keeps selection", async () => {

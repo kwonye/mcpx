@@ -7,13 +7,24 @@ import type { SecretBackendKind, UpdateCheckResult } from "../../../shared/ipc-c
 import { DESKTOP_PRODUCT_NAME } from "../../../shared/build-constants";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
-import { setQueryData, useMutation, useQuery, invalidate, type QueryState } from "../../lib/query";
+import { getQueryData, setQueryData, useCachedQueryData, useMutation, useQuery, invalidate, type QueryState } from "../../lib/query";
 import { PageBody, PageHeader } from "../../shell/PageHeader";
 import { TELEMETRY_KEY, useTelemetryStatus } from "../../shell/FirstRunNotice";
 import { refreshStatus, useStatus } from "../../hooks/useServers";
 import "./SettingsView.css";
 
 const SETTINGS_KEY = "desktop-settings";
+const SETTINGS_SAVES_KEY = "desktop-settings-saves";
+
+type PreferenceKey = "startOnLoginEnabled" | "errorNotificationsEnabled" | "autoUpdateEnabled";
+type PreferenceSave = { value: boolean } | { error: string };
+interface SettingsSaves {
+  lastStarted: number;
+  lastConfirmed: number;
+  byKey: Partial<Record<PreferenceKey, PreferenceSave>>;
+}
+
+const INITIAL_SAVES: SettingsSaves = { lastStarted: 0, lastConfirmed: 0, byKey: {} };
 
 export function SettingsView() {
   const settings = useQuery<DesktopSettings>(SETTINGS_KEY, () => api().settings.get());
@@ -23,9 +34,17 @@ export function SettingsView() {
     <>
       <PageHeader title="Settings" />
       <PageBody>
-        {Boolean(settings.error) && !settings.data && (
-          <InlineAlert tone="danger" title="Couldn't load settings" action={<Button size="sm" icon={RotateCw} onClick={() => void settings.refetch()}>Try again</Button>}>
-            {errorMessage(settings.error)}
+        {settings.error != null && (
+          <InlineAlert
+            tone={settings.data ? "warning" : "danger"}
+            title={settings.data ? "Couldn't refresh settings" : "Couldn't load settings"}
+            action={
+              <Button size="sm" icon={RotateCw} loading={settings.fetching} onClick={() => void settings.refetch()}>
+                {settings.fetching ? "Trying again…" : "Try again"}
+              </Button>
+            }
+          >
+            {settings.data ? "Showing the last known settings." : errorMessage(settings.error)}
           </InlineAlert>
         )}
         {settings.loading ? <SkeletonList rows={3} label="Loading settings" /> : settings.data && (
@@ -42,35 +61,73 @@ export function SettingsView() {
   );
 }
 
-function useSettingToggle(key: "startOnLoginEnabled" | "errorNotificationsEnabled" | "autoUpdateEnabled") {
-  return useMutation(async (value: boolean) => {
-    setQueryData<DesktopSettings>(SETTINGS_KEY, (current) => current && { ...current, [key]: value });
+function useSettingToggle(settings: DesktopSettings, key: PreferenceKey) {
+  const save = useCachedQueryData<SettingsSaves>(SETTINGS_SAVES_KEY)?.byKey[key];
+  const pending = save !== undefined && "value" in save;
+
+  async function run(value: boolean) {
+    const current = getQueryData<SettingsSaves>(SETTINGS_SAVES_KEY) ?? INITIAL_SAVES;
+    const previous = current.byKey[key];
+    if (previous && "value" in previous) return;
+
+    const order = current.lastStarted + 1;
+    const request = { value };
+    setQueryData<SettingsSaves>(SETTINGS_SAVES_KEY, () => ({
+      ...current,
+      lastStarted: order,
+      byKey: { ...current.byKey, [key]: request }
+    }));
+
+    let result: { settings: DesktopSettings } | { error: string };
     try {
-      const next = await api().settings.update({ [key]: value });
-      setQueryData<DesktopSettings>(SETTINGS_KEY, () => next);
+      result = { settings: await api().settings.update({ [key]: value }) };
     } catch (error) {
-      setQueryData<DesktopSettings>(SETTINGS_KEY, (current) => current && { ...current, [key]: !value });
-      throw error;
+      result = { error: errorMessage(error) };
     }
-  });
+
+    const latest = getQueryData<SettingsSaves>(SETTINGS_SAVES_KEY);
+    if (latest?.byKey[key] !== request) return;
+
+    // The store merges patches in request order and returns the full snapshot.
+    let lastConfirmed = latest.lastConfirmed;
+    if ("settings" in result && order > lastConfirmed) {
+      lastConfirmed = order;
+      setQueryData<DesktopSettings>(SETTINGS_KEY, () => result.settings);
+    }
+    setQueryData<SettingsSaves>(SETTINGS_SAVES_KEY, () => ({
+      ...latest,
+      lastConfirmed,
+      byKey: { ...latest.byKey, [key]: "error" in result ? result : undefined }
+    }));
+  }
+
+  return {
+    run,
+    pending,
+    checked: pending ? save.value : settings[key],
+    error: save && "error" in save ? save.error : null,
+    reset: () => setQueryData<SettingsSaves>(SETTINGS_SAVES_KEY, (current) =>
+      current && current.byKey[key] === save ? { ...current, byKey: { ...current.byKey, [key]: undefined } } : current
+    )
+  };
 }
 
 function GeneralSection({ settings }: { settings: DesktopSettings }) {
-  const login = useSettingToggle("startOnLoginEnabled");
-  const notify = useSettingToggle("errorNotificationsEnabled");
+  const login = useSettingToggle(settings, "startOnLoginEnabled");
+  const notify = useSettingToggle(settings, "errorNotificationsEnabled");
   return (
     <Section title="General">
       <SettingRow
         label="Start at login"
         description={`Open ${DESKTOP_PRODUCT_NAME} in the background when you sign in, so your servers are always available.`}
-        control={<Switch checked={settings.startOnLoginEnabled} busy={login.pending} label="Start at login" onCheckedChange={(value) => void login.run(value)} />}
+        control={<Switch checked={login.checked} busy={login.pending} label="Start at login" onCheckedChange={(value) => void login.run(value)} />}
       >
         {login.error && <InlineAlert tone="danger" onDismiss={login.reset}>{login.error}</InlineAlert>}
       </SettingRow>
       <SettingRow
         label="Notifications"
         description="Tell me when a server stops working or needs me to sign in again."
-        control={<Switch checked={settings.errorNotificationsEnabled} busy={notify.pending} label="Notifications" onCheckedChange={(value) => void notify.run(value)} />}
+        control={<Switch checked={notify.checked} busy={notify.pending} label="Notifications" onCheckedChange={(value) => void notify.run(value)} />}
       >
         {notify.error && <InlineAlert tone="danger" onDismiss={notify.reset}>{notify.error}</InlineAlert>}
       </SettingRow>
@@ -94,23 +151,36 @@ function SecretsSection() {
     }
   });
   const store = platformStoreName();
+  const failed = backend.error != null;
 
   return (
     <Section title="Secrets">
       <SettingRow
         label={`Use ${store}`}
         description={`Keep tokens and API keys in ${store}, which protects them with your login and may ask for permission. Off keeps them in an encrypted file on this computer that needs no prompts.`}
-        control={
+        control={backend.data === undefined ? (
+          <StatusLabel tone={failed ? "warning" : "neutral"} pulse={!failed}>{failed ? "Unavailable" : "Loading"}</StatusLabel>
+        ) : (
           <Switch
             checked={backend.data === "keychain"}
-            disabled={backend.data === undefined}
             busy={change.pending}
             label={`Use ${store}`}
             onCheckedChange={(value) => void change.run(value)}
           />
-        }
+        )}
       >
-        {Boolean(backend.error) && <InlineAlert tone="warning">Couldn't read where secrets are stored: {errorMessage(backend.error)}</InlineAlert>}
+        {failed && (
+          <InlineAlert
+            tone="warning"
+            action={
+              <Button size="sm" icon={RotateCw} loading={backend.fetching} onClick={() => void backend.refetch()}>
+                {backend.fetching ? "Trying again…" : "Try again"}
+              </Button>
+            }
+          >
+            Couldn't read where secrets are stored.
+          </InlineAlert>
+        )}
         {change.error && <InlineAlert tone="danger" onDismiss={change.reset}>{change.error}</InlineAlert>}
       </SettingRow>
     </Section>
@@ -228,7 +298,7 @@ const UPDATE_TONE: Record<string, "info" | "success" | "warning" | "danger"> = {
 };
 
 function UpdatesSection({ settings }: { settings: DesktopSettings }) {
-  const auto = useSettingToggle("autoUpdateEnabled");
+  const auto = useSettingToggle(settings, "autoUpdateEnabled");
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const check = useMutation(async () => {
     setResult(null);
@@ -246,7 +316,7 @@ function UpdatesSection({ settings }: { settings: DesktopSettings }) {
       <SettingRow
         label="Update automatically"
         description="Download new versions in the background and install them on restart."
-        control={<Switch checked={settings.autoUpdateEnabled} busy={auto.pending} label="Update automatically" onCheckedChange={(value) => void auto.run(value)} />}
+        control={<Switch checked={auto.checked} busy={auto.pending} label="Update automatically" onCheckedChange={(value) => void auto.run(value)} />}
       >
         {auto.error && <InlineAlert tone="danger" onDismiss={auto.reset}>{auto.error}</InlineAlert>}
       </SettingRow>
@@ -270,6 +340,7 @@ function AdvancedSection() {
   const status = useStatus();
   const toast = useToast();
   const daemon = status.data?.daemon;
+  const gatewayUrl = status.data?.gatewayUrl;
   const restart = useMutation(async () => {
     try {
       await api().gateway.restart();
@@ -317,16 +388,21 @@ function AdvancedSection() {
         {!failed && daemon?.portMismatch && <InlineAlert tone="warning">The gateway is running on a different port than your settings. Restart it to apply.</InlineAlert>}
         {restart.error && <InlineAlert tone="danger" onDismiss={restart.reset}>{restart.error}</InlineAlert>}
       </SettingRow>
-      {status.data?.gatewayUrl && (
+      {gatewayUrl && (
         <SettingRow
           label="Gateway address"
-          description={<span className="mono selectable">{status.data.gatewayUrl}</span>}
+          description={<span className="mono selectable">{gatewayUrl}</span>}
           control={
             <IconButton
               icon={Copy}
               label="Copy gateway address"
-              onClick={() => {
-                void navigator.clipboard?.writeText(status.data?.gatewayUrl ?? "").then(() => toast.success("Copied"), () => toast.error("Couldn't copy"));
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(gatewayUrl);
+                  toast.success("Copied");
+                } catch {
+                  toast.error("Couldn't copy", "Select the gateway address to copy it manually.");
+                }
               }}
             />
           }

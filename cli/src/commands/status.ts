@@ -10,16 +10,16 @@ export function registerStatus(program: Command, { cliPath }: CommandContext): v
     .option("--json", "Output JSON")
     .description("Show gateway, daemon, MCP inventory, and client sync status")
     .action(async (options: { json?: boolean; interactive?: boolean }) => {
+      const interactive = !options.json && (options.interactive ?? true) && process.stdin.isTTY && process.stdout.isTTY;
+      if (interactive) {
+        await runManagementTui(cliPath);
+        return;
+      }
+
       const report = await loadStatusReport();
 
       if (options.json) {
         process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-        return;
-      }
-
-      const interactive = (options.interactive ?? true) && process.stdin.isTTY && process.stdout.isTTY;
-      if (interactive) {
-        await runManagementTui(cliPath);
         return;
       }
 

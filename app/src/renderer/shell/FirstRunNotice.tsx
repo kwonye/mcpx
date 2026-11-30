@@ -68,12 +68,12 @@ export function FirstRunNotice() {
             <SettingRow
               label="Anonymous usage analytics"
               description="Which features are used and how reliably, tied to a random ID you can reset."
-              control={<Switch checked={usage} onCheckedChange={setUsage} label="Anonymous usage analytics" autoFocus />}
+              control={<Switch checked={usage} onCheckedChange={setUsage} label="Anonymous usage analytics" disabled={save.pending} autoFocus />}
             />
             <SettingRow
               label="Crash reports"
               description="Sanitized error stacks and native crash dumps. Crash dumps may contain fragments of memory."
-              control={<Switch checked={errors} onCheckedChange={setErrors} label="Crash reports" />}
+              control={<Switch checked={errors} onCheckedChange={setErrors} label="Crash reports" disabled={save.pending} />}
             />
             <div className="first-run__actions" style={{ justifyContent: "flex-end", paddingTop: 8 }}>
               <Button size="sm" variant="primary" loading={save.pending} onClick={() => void save.run({ usageAnalyticsEnabled: usage, errorReportingEnabled: errors })}>

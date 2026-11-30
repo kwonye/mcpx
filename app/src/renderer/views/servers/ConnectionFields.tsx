@@ -7,10 +7,11 @@ interface ConnectionFieldsProps {
   draft: ServerDraft;
   onChange: (draft: ServerDraft) => void;
   errors: Record<string, string>;
+  disabled?: boolean;
 }
 
 /** URL / command fields plus env vars or headers. Transport is fixed once a server exists. */
-export function ConnectionFields({ draft, onChange, errors }: ConnectionFieldsProps) {
+export function ConnectionFields({ draft, onChange, errors, disabled }: ConnectionFieldsProps) {
   const set = (patch: Partial<ServerDraft>) => onChange({ ...draft, ...patch });
 
   if (draft.transport === "http") {
@@ -18,6 +19,7 @@ export function ConnectionFields({ draft, onChange, errors }: ConnectionFieldsPr
       <div className="form-stack">
         <Input
           label="Server URL"
+          disabled={disabled}
           value={draft.url}
           onChange={(event) => set({ url: event.target.value })}
           placeholder="https://example.com/mcp"
@@ -25,7 +27,7 @@ export function ConnectionFields({ draft, onChange, errors }: ConnectionFieldsPr
           mono
           leading={<Globe size={14} />}
         />
-        <KeyValueEditor kind="header" rows={draft.rows} onChange={(rows) => set({ rows })} errors={errors} />
+        <KeyValueEditor kind="header" rows={draft.rows} onChange={(rows) => set({ rows })} errors={errors} disabled={disabled} />
       </div>
     );
   }
@@ -34,6 +36,7 @@ export function ConnectionFields({ draft, onChange, errors }: ConnectionFieldsPr
     <div className="form-stack">
       <Input
         label="Command"
+        disabled={disabled}
         value={draft.command}
         onChange={(event) => set({ command: event.target.value })}
         placeholder="npx"
@@ -43,6 +46,7 @@ export function ConnectionFields({ draft, onChange, errors }: ConnectionFieldsPr
       />
       <Textarea
         label="Arguments"
+        disabled={disabled}
         value={draft.args.join("\n")}
         onChange={(event) => set({ args: event.target.value.split("\n") })}
         placeholder={"-y\n@modelcontextprotocol/server-filesystem\n~/Documents"}
@@ -52,12 +56,13 @@ export function ConnectionFields({ draft, onChange, errors }: ConnectionFieldsPr
       />
       <Input
         label="Working folder"
+        disabled={disabled}
         value={draft.cwd}
         onChange={(event) => set({ cwd: event.target.value })}
         placeholder="Optional"
         mono
       />
-      <KeyValueEditor kind="env" rows={draft.rows} onChange={(rows) => set({ rows })} errors={errors} />
+      <KeyValueEditor kind="env" rows={draft.rows} onChange={(rows) => set({ rows })} errors={errors} disabled={disabled} />
     </div>
   );
 }

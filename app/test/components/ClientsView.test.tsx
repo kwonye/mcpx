@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { HarnessInstallation, ManagementSnapshot } from "../../src/shared/ipc-contract";
+import { MANAGEMENT_KEY } from "../../src/renderer/hooks/useManagement";
 import { STATUS_KEY } from "../../src/renderer/hooks/useServers";
 import { invalidate } from "../../src/renderer/lib/query";
 import { ClientsView } from "../../src/renderer/views/clients/ClientsView";
@@ -7,7 +9,7 @@ import { installApi, renderWithProviders, server, statusReport, type TestApi } f
 
 let api: TestApi;
 
-const harness = (id: string, label: string, overrides: Record<string, unknown> = {}) => ({
+const harness = (id: string, label: string, overrides: Partial<HarnessInstallation> = {}): HarnessInstallation => ({
   id: `${id}:global`, harness: id, label, scope: "global", configPath: `/Users/ana/.${id}.json`, skillPaths: [], detected: true, mode: "automatic", transports: ["http"], components: ["mcp"], reload: "", ...overrides
 });
 
@@ -39,6 +41,46 @@ describe("ClientsView", () => {
     expect(within(installed).getByText("mcp.json is not valid JSON")).toBeInTheDocument();
     expect(within(installed).getByText("Needs Restart")).toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "Apps not installed" })).getByText("Not installed")).toBeInTheDocument();
+  });
+
+  it("marks cached rows as last loaded after a snapshot failure and replaces them on a successful read-only retry", async () => {
+    const initial = Promise.withResolvers<ManagementSnapshot>();
+    const refresh = Promise.withResolvers<ManagementSnapshot>();
+    const retry = Promise.withResolvers<ManagementSnapshot>();
+    api.management.snapshot.mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise).mockReturnValueOnce(retry.promise);
+    const snapshot = { revision: 1, capturedAt: "", servers: [], skills: [], packages: [], plugins: [], operations: [] };
+    renderWithProviders(<ClientsView />);
+    await act(async () => { initial.resolve({ ...snapshot, harnesses: [harness("claude", "Fixture Client A")] }); });
+    const installed = screen.getByRole("list", { name: "Installed apps" });
+    expect(within(installed).getByText("Fixture Client A")).toBeInTheDocument();
+    expect(screen.queryByText("Showing the last loaded clients and activity.")).not.toBeInTheDocument();
+
+    let refreshing: Promise<unknown[]>;
+    act(() => { refreshing = invalidate(MANAGEMENT_KEY); });
+    expect(within(installed).getByText("Fixture Client A")).toBeInTheDocument();
+    await act(async () => {
+      refresh.reject(new Error("Synthetic snapshot read failure"));
+      await refreshing;
+    });
+    expect(within(installed).getByText("Fixture Client A")).toBeInTheDocument();
+    const notice = screen.getByText("Showing the last loaded clients and activity.").closest('[role="status"]') as HTMLElement;
+    const button = within(notice).getByRole("button", { name: "Retry" });
+    button.focus();
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    expect(within(notice).getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    expect(within(installed).getByText("Fixture Client A")).toBeInTheDocument();
+    expect(within(installed).queryByText("Fixture Client B")).not.toBeInTheDocument();
+
+    await act(async () => { retry.resolve({ ...snapshot, revision: 2, harnesses: [harness("cursor", "Fixture Client B")] }); });
+    expect(within(installed).getByText("Fixture Client B")).toBeInTheDocument();
+    expect(within(installed).queryByText("Fixture Client A")).not.toBeInTheDocument();
+    expect(notice).not.toBeInTheDocument();
+    expect(api.management.snapshot).toHaveBeenCalledTimes(3);
+    expect(api.status.get).toHaveBeenCalledTimes(1);
+    expect(api.management.planAdoption).not.toHaveBeenCalled();
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    expect(api.management.setHarnessMode).not.toHaveBeenCalled();
   });
 
   it("keeps client details visible while waiting for the first server count", async () => {
@@ -169,5 +211,64 @@ describe("ClientsView", () => {
     renderWithProviders(<ClientsView />);
     expect(await screen.findByText("The background service isn't responding")).toBeInTheDocument();
     expect(within(await screen.findByRole("list", { name: "Installed apps" })).getByText("Cursor")).toBeInTheDocument();
+  });
+
+  it("shows only evidence-backed apps in the status fallback", async () => {
+    const snapshot = Promise.withResolvers<ManagementSnapshot>();
+    const initial = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    const refresh = Promise.withResolvers<ReturnType<typeof statusReport>>();
+    api.management.snapshot.mockReturnValueOnce(snapshot.promise);
+    api.status.get.mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise);
+    renderWithProviders(<ClientsView />);
+    await act(async () => {
+      initial.resolve(statusReport());
+      snapshot.reject(new Error("Synthetic snapshot read failure"));
+    });
+    expect(screen.queryByRole("list", { name: "Installed apps" })).not.toBeInTheDocument();
+
+    act(() => { void invalidate(STATUS_KEY); });
+    await act(async () => {
+      refresh.resolve(statusReport({
+        clients: { cursor: { status: "SYNCED" }, "claude-desktop": { status: "SKIPPED" } },
+        servers: [server("fixture", { clients: [
+          { clientId: "codex", status: "SYNCED", managed: true },
+          { clientId: "kiro", status: "SKIPPED", managed: false }
+        ] })]
+      }));
+    });
+    const installed = screen.getByRole("list", { name: "Installed apps" });
+    expect(within(installed).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(installed).getByText("Cursor")).toBeInTheDocument();
+    expect(within(installed).getByText("Codex")).toBeInTheDocument();
+    const missing = screen.getByRole("list", { name: "Apps not installed" });
+    expect(within(missing).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(missing).getByText("Claude Desktop")).toBeInTheDocument();
+    expect(api.management.planAdoption).not.toHaveBeenCalled();
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+  });
+
+  it.each(["snapshot", "fallback"])("distinguishes failed attempts from successful syncs in %s rows", async (source) => {
+    const snapshot = Promise.withResolvers<ManagementSnapshot>();
+    const lastSyncAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const failed = { status: "ERROR" as const, lastSyncAt };
+    const succeeded = { status: "SYNCED" as const, lastSyncAt };
+    api.management.snapshot.mockReturnValueOnce(snapshot.promise);
+    api.status.get.mockResolvedValue(statusReport({ clients: { cursor: failed, codex: succeeded } }));
+    renderWithProviders(<ClientsView />);
+    await act(async () => {
+      if (source === "fallback") snapshot.reject(new Error("Synthetic snapshot read failure"));
+      else snapshot.resolve({
+        revision: 1, capturedAt: "", servers: [], skills: [], packages: [], plugins: [], operations: [],
+        harnesses: [harness("cursor", "Cursor", { sync: failed }), harness("codex", "Codex", { sync: succeeded })]
+      });
+    });
+    const installed = screen.getByRole("list", { name: "Installed apps" });
+    const row = (name: string) => within(within(installed).getByText(name).closest("li")!);
+    expect(row("Cursor").getByText("Sync failed")).toBeInTheDocument();
+    expect(row("Cursor").queryByText(/· synced /)).not.toBeInTheDocument();
+    expect(row("Cursor").getByText(/· sync attempted 5 min ago/)).toBeInTheDocument();
+    expect(row("Codex").getByText(/· synced 5 min ago/)).toBeInTheDocument();
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    expect(api.management.planAdoption).not.toHaveBeenCalled();
   });
 });

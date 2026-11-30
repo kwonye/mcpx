@@ -33,7 +33,7 @@ export function EditServerDialog({ server, onClose }: EditServerDialogProps) {
   }, [server?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save() {
-    if (!server || !draft) return;
+    if (!server || !draft || saving) return;
     const built = buildSpec(server.name, draft);
     setErrors(built.errors);
     if (Object.keys(built.errors).length > 0) return;
@@ -68,9 +68,9 @@ export function EditServerDialog({ server, onClose }: EditServerDialogProps) {
     >
       {draft && (
         <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <ConnectionFields draft={draft} onChange={setDraft} errors={errors} />
+          <ConnectionFields draft={draft} onChange={setDraft} errors={errors} disabled={saving} />
           {saveError && <InlineAlert tone="danger" title="Couldn't save">{saveError}</InlineAlert>}
-          <button type="submit" hidden />
+          <button type="submit" disabled={saving} hidden />
         </form>
       )}
     </Dialog>
