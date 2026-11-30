@@ -4,7 +4,7 @@ import type { StatusReport } from "@mcpx/core";
 import { Badge, Button, InlineAlert, List, ListRow, Menu, Section, SkeletonList, StatusLabel, useToast } from "../../components/ui";
 import type { AdoptionPlan, HarnessInstallation, SyncMode } from "../../../shared/ipc-contract";
 import { api } from "../../lib/api";
-import { clientName, deriveClientState, type ClientState } from "../../lib/domain";
+import { CLIENT_NAMES, clientName, deriveClientState, installationName, type ClientState } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import { plural, relativeTime, tildify } from "../../lib/format";
 import { invalidate, useMutation } from "../../lib/query";
@@ -73,11 +73,12 @@ export function entriesFromStatus(report: StatusReport): ClientEntry[] {
   for (const server of report.servers) {
     for (const client of server.clients) if (client.managed) ids.add(client.clientId);
   }
+  const projects = Object.values(report.projects ?? {});
   return [...ids].map((id) => {
     const config = (report.clients as Record<string, ClientConfig>)[id];
     return {
       id,
-      name: clientName(id),
+      name: installationName(id, projects),
       state: deriveClientState(config),
       detected: config?.status !== "SKIPPED",
       lastSyncAt: config?.lastSyncAt,
@@ -116,7 +117,21 @@ export function ClientsView() {
     const failed = summary.results.filter((result) => result.status === "ERROR");
     setFailures(failed);
     const synced = summary.results.filter((result) => result.status === "SYNCED").length;
-    if (failed.length === 0) toast.success("Sync complete", synced > 0 ? `${plural(synced, "app")} up to date. Restart open apps to pick up changes.` : undefined);
+    const unsupported = summary.results.filter((result) => result.status === "UNSUPPORTED_HTTP");
+    if (unsupported.length > 0) {
+      const names = new Set(unsupported.map(({ clientId }) => {
+        const [harness] = clientId.split("@", 1);
+        return Object.hasOwn(CLIENT_NAMES, harness) ? CLIENT_NAMES[harness] : "Unrecognized app";
+      }));
+      const compatibility = `No support for URL-based servers: ${[...names].join(", ")}.`;
+      if (synced > 0) {
+        toast.info("Some apps couldn't be updated", `${plural(synced, "app")} up to date. ${compatibility} Restart open apps to pick up changes.`);
+      } else {
+        toast.info("No apps updated", compatibility);
+      }
+    } else if (failed.length === 0) {
+      toast.success("Sync complete", synced > 0 ? `${plural(synced, "app")} up to date. Restart open apps to pick up changes.` : undefined);
+    }
   });
 
   const scan = useMutation((harnesses?: string[]) => api().management.planAdoption(harnesses));
@@ -143,7 +158,7 @@ export function ClientsView() {
 
   const nothingYet = !snapshot.data && !status.data;
   const failed = nothingYet && Boolean(snapshot.error) && Boolean(status.error);
-  const countUnavailable = status.error != null && !status.fetching;
+  const statusReadFailed = status.error != null;
 
   return (
     <>
@@ -177,6 +192,15 @@ export function ClientsView() {
               {snapshot.data ? "Showing the last loaded clients and activity." : `Showing what mcpx last knew. ${errorMessage(snapshot.error)}`}
             </InlineAlert>
           )}
+          {snapshot.data && statusReadFailed && (
+            <InlineAlert
+              tone="warning"
+              title="Couldn't load server counts"
+              action={<Button size="sm" icon={RotateCw} loading={status.fetching} onClick={() => void status.refetch()}>
+                {status.fetching ? "Retrying server counts…" : "Retry server counts"}
+              </Button>}
+            />
+          )}
           {failed ? (
             <InlineAlert tone="danger" title="Couldn't reach mcpx" action={<Button size="sm" icon={RotateCw} onClick={() => { void status.refetch(); void snapshot.refetch(); }}>Try again</Button>}>
               {errorMessage(snapshot.error)}
@@ -185,13 +209,17 @@ export function ClientsView() {
             <SkeletonList rows={5} label="Loading apps" />
           ) : (
             <>
-              <Section title="On this computer" description="mcpx writes your servers and skills into these apps." variant="plain">
+              <Section title="On this computer" description="Supported apps detected on this computer." variant="plain">
                 {installed.length > 0 ? (
                   <List label="Installed apps">
-                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} countUnavailable={countUnavailable} onScan={() => void reviewAdoption(entry.harnessId ? [entry.harnessId] : undefined)} />)}
+                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} statusReadFailed={statusReadFailed} onScan={() => void reviewAdoption(entry.harnessId ? [entry.harnessId] : undefined)} />)}
                   </List>
                 ) : (
-                  <p className="text-muted">No supported apps found yet. Install one, then choose Sync now.</p>
+                  <p className="text-muted">
+                    {snapshot.data
+                      ? "No supported apps found yet. Install one, then choose Sync now."
+                      : missing.length > 0 ? "No installed clients in the last status report" : "No clients in the last status report"}
+                  </p>
                 )}
               </Section>
               {missing.length > 0 && (
@@ -209,7 +237,7 @@ export function ClientsView() {
   );
 }
 
-function ClientRow({ entry, countUnavailable, onScan }: { entry: ClientEntry; countUnavailable?: boolean; onScan?: () => void }) {
+function ClientRow({ entry, statusReadFailed, onScan }: { entry: ClientEntry; statusReadFailed?: boolean; onScan?: () => void }) {
   const toast = useToast();
   const syncTime = relativeTime(entry.lastSyncAt);
   const setMode = useMutation(async (mode: SyncMode) => {
@@ -222,8 +250,10 @@ function ClientRow({ entry, countUnavailable, onScan }: { entry: ClientEntry; co
   const location = entry.projectPath ? tildify(entry.projectPath) : entry.configPath ? tildify(entry.configPath) : null;
   const syncLabel = entry.lastSyncFailed ? "sync attempted" : entry.mode === "observe" ? "previously synced" : "synced";
   const countLabel = entry.serverCount === undefined
-    ? (countUnavailable ? "Server count unavailable" : "Loading server count…")
-    : (entry.serverCount === 0 ? "No servers yet" : plural(entry.serverCount, "server"));
+    ? (statusReadFailed ? "Server count unavailable" : "Loading server count…")
+    : entry.serverCount === 0 && !statusReadFailed
+      ? "No servers yet"
+      : `${plural(entry.serverCount, "server")}${statusReadFailed ? " (last loaded)" : ""}`;
   const subtitle = entry.detected
     ? [countLabel, syncTime ? `${syncLabel} ${syncTime}` : null, location].filter(Boolean).join(" · ")
     : entry.state.detail;
@@ -249,6 +279,7 @@ function ClientRow({ entry, countUnavailable, onScan }: { entry: ClientEntry; co
     >
       {setMode.error && <InlineAlert tone="danger" onDismiss={setMode.reset}>{setMode.error}</InlineAlert>}
       {entry.state.tone === "danger" && entry.state.detail && <p className="row-note row-note--danger">{entry.state.detail}</p>}
+      {entry.state.tone === "warning" && <p className="row-note">This app can't connect to URL-based servers, so mcpx can't manage it.</p>}
     </ListRow>
   );
 }

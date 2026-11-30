@@ -3,7 +3,7 @@ import { ArrowLeft, CheckCircle2, Globe, TerminalSquare, Wand2 } from "lucide-re
 import type { OAuthSupport, SyncSummary } from "@mcpx/core";
 import { Button, Dialog, InlineAlert, Input } from "../../components/ui";
 import { api } from "../../lib/api";
-import { clientName } from "../../lib/domain";
+import { CLIENT_NAMES, clientName } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import { buildSpec, draftFromSpec, rowsFromRecord, validateServerName, type ServerDraft } from "../../lib/serverSpec";
 import { refreshStatus } from "../../hooks/useServers";
@@ -60,9 +60,11 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
   const cancelOAuth = useRef<(() => void) | null>(null);
   const sourceRef = useRef<HTMLInputElement>(null);
   const parseRequest = useRef(0);
+  const parsedSource = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    parsedSource.current = null;
     setStep("source");
     setSource("");
     setSourceError(null);
@@ -103,6 +105,10 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
       setSourceError("Paste a URL or a command first.");
       return;
     }
+    if (source === parsedSource.current) {
+      setStep("details");
+      return;
+    }
     const request = ++parseRequest.current;
     setParsing(true);
     setSourceError(null);
@@ -110,6 +116,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
       const parsed = await api().servers.parseInput(source);
       if (request !== parseRequest.current) return;
       const rows = rowsFromRecord(parsed.spec.transport === "http" ? parsed.spec.headers : parsed.spec.env);
+      parsedSource.current = source;
       setDetected(parsed.kind);
       setName(uniqueName(parsed.name, existingNames));
       setForce(Boolean(parsed.force));
@@ -127,6 +134,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
 
   function startManual(transport: "http" | "stdio") {
     cancelParse();
+    parsedSource.current = null;
     setDetected(null);
     setDraft(blankDraft(transport));
     setName("");
@@ -197,7 +205,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     </>
   ) : step === "done" ? (
     <>
-      <Button variant="ghost" onClick={() => { setStep("source"); setSource(""); setSaved(null); setSignedIn(false); }}>Add another</Button>
+      <Button variant="ghost" onClick={() => { parsedSource.current = null; setStep("source"); setSource(""); setSaved(null); setSignedIn(false); }}>Add another</Button>
       <Button variant="primary" onClick={close} data-autofocus>Done</Button>
     </>
   ) : undefined;
@@ -252,7 +260,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
             mono
             data-autofocus
           />
-          <ConnectionFields draft={draft} onChange={setDraft} errors={fieldErrors} />
+          <ConnectionFields draft={draft} onChange={setDraft} errors={fieldErrors} disabled={adding} />
           {submitError && <InlineAlert tone="danger" title="Couldn't add the server">{submitError}</InlineAlert>}
           <button type="submit" hidden />
         </form>
@@ -289,11 +297,17 @@ function DoneSummary({ name, synced, failed, signedIn }: { name: string; synced:
           : <>No apps were updated.</>}
         {signedIn && " You're signed in."}
       </p>
-      {failed.length > 0 && (
-        <InlineAlert tone="warning" title={`Couldn't update ${formatList(failed.map((result) => clientName(result.clientId)))}`}>
-          {failed[0].message ?? "Open Clients to see what went wrong."}
-        </InlineAlert>
-      )}
+      {failed.map(({ clientId, status }) => {
+        const [appId] = clientId.split("@", 1);
+        const appName = Object.hasOwn(CLIENT_NAMES, appId) ? CLIENT_NAMES[appId] : "an app";
+        return (
+          <InlineAlert key={clientId} tone="warning" title={`Couldn't update ${appName}`}>
+            {status === "UNSUPPORTED_HTTP"
+              ? "This app doesn't support MCP over HTTP."
+              : "The server configuration update failed."}
+          </InlineAlert>
+        );
+      })}
       {synced.length > 0 && (
         <p className="add-server__muted">Restart an app if it was already open so it picks up <strong>{name}</strong>.</p>
       )}

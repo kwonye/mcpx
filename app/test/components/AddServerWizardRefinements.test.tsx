@@ -175,9 +175,136 @@ describe("Add server wizard refinements", () => {
     expect(add).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { mode: "Remote URL", fields: { "Server URL": url, "Header name 1": "X-Fixture" }, binding: "header", key: "X-Fixture" },
+    { mode: "Local command", fields: { Command: "fixture-command", Arguments: "fixture-arg", "Working folder": "/fixture", "Variable name 1": "FIXTURE" }, binding: "variable", key: "FIXTURE" }
+  ])("M14 SRV-01 locks $mode and its bindings until a failed save settles", async ({ mode, fields, binding, key }) => {
+    let rejectAdd!: (error: Error) => void;
+    add.mockReturnValueOnce(new Promise((_, reject) => { rejectAdd = reject; }));
+    const onAdded = renderWizard();
+    click(mode);
+    enter("Name", "fixture");
+    click(`Add ${binding}`);
+    for (const [label, value] of Object.entries(fields)) enter(label, value);
+    const valueField = screen.getByLabelText(`Value for ${key}`);
+    fireEvent.change(valueField, { target: { value: "fixture-value" } });
+    click("Add server");
+
+    for (const label of Object.keys(fields)) expect(screen.getByRole("textbox", { name: label })).toBeDisabled();
+    expect(valueField).toBeDisabled();
+    expect(screen.getByRole("button", { name: `Store ${key} as a secret` })).toBeDisabled();
+    expect(screen.getByRole("button", { name: `Remove ${key}` })).toBeDisabled();
+    expect(screen.getByRole("button", { name: `Add ${binding}` })).toBeDisabled();
+    await act(async () => { rejectAdd(new Error("Fixture save failed")); });
+
+    expect(screen.getByText("Fixture save failed")).toBeInTheDocument();
+    for (const [label, value] of Object.entries(fields)) {
+      const field = screen.getByRole("textbox", { name: label });
+      expect(field).toBeEnabled();
+      expect(field).toHaveValue(value);
+      enter(label, "new value");
+      expect(field).toHaveValue("new value");
+    }
+    expect(valueField).toBeEnabled();
+    expect(valueField).toHaveValue("fixture-value");
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(onAdded).not.toHaveBeenCalled();
+  });
+
+  it("M15 SRV-02 keeps edited details for identical source and reparses changed source", async () => {
+    const nextUrl = "https://next.fixture.invalid/mcp";
+    const editedUrl = "https://edited.fixture.invalid/mcp";
+    parseInput.mockResolvedValueOnce({
+      ...parsed,
+      spec: { transport: "http", url, headers: { "X-Fixture": "original" } }
+    }).mockResolvedValueOnce({
+      ...parsed, name: "next", spec: { transport: "http", url: nextUrl, headers: { "X-Next": "next" } }
+    });
+    renderWizard();
+    beginParse();
+    await screen.findByRole("dialog", { name: "Check the details" });
+    enter("Name", "edited");
+    enter("Server URL", editedUrl);
+    fireEvent.change(screen.getByLabelText("Value for X-Fixture"), { target: { value: "edited binding" } });
+    click("Back");
+    click("Continue");
+
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("edited");
+    expect(screen.getByRole("textbox", { name: "Server URL" })).toHaveValue(editedUrl);
+    expect(screen.getByLabelText("Value for X-Fixture")).toHaveValue("edited binding");
+    expect(parseInput.mock.calls).toEqual([[url]]);
+
+    click("Back");
+    beginParse(nextUrl);
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("next");
+    expect(screen.getByRole("textbox", { name: "Server URL" })).toHaveValue(nextUrl);
+    expect(screen.getByLabelText("Value for X-Next")).toHaveValue("next");
+    expect(screen.queryByLabelText("Value for X-Fixture")).not.toBeInTheDocument();
+    expect(parseInput.mock.calls).toEqual([[url], [nextUrl]]);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it.each(["manual setup", "Add another", "reopen"])("M15 SRV-02 reparses the same text after %s", async (restart) => {
+    renderWizard();
+    beginParse();
+    await screen.findByRole("dialog", { name: "Check the details" });
+    enter("Name", "edited");
+    if (restart === "Add another") {
+      click("Add server");
+      await screen.findByRole("dialog", { name: "edited was saved" });
+      click("Add another");
+    } else {
+      click("Back");
+      if (restart === "manual setup") {
+        click("Local command");
+        click("Back");
+      } else {
+        click("Cancel");
+        click("Open wizard");
+      }
+    }
+    beginParse();
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("fixture");
+    expect(parseInput.mock.calls).toEqual([[url], [url]]);
+  });
+
   const synced = { clientId: "codex", status: "SYNCED" } as const;
   const failed = { clientId: "cursor", status: "ERROR", message: "Fixture app update failed" } as const;
   const skipped = { clientId: "kiro", status: "SKIPPED", reason: "not-installed" } as const;
+
+  it("M16 SRV-04 pairs each app with fixed feedback and hides raw failure data", async () => {
+    const firstSecret = "INERT_FIRST_SECRET";
+    const firstUrl = "https://first-error.invalid/private";
+    const secondSecret = "INERT_SECOND_SECRET";
+    const secondUrl = "https://second-error.invalid/private";
+    add.mockResolvedValueOnce(added([
+      synced,
+      { ...failed, message: `${firstSecret} ${firstUrl}` },
+      { clientId: `cline@${secondUrl}`, status: "ERROR", message: `${secondSecret} ${secondUrl}` },
+      { clientId: "vscode", status: "UNSUPPORTED_HTTP" },
+      { clientId: "constructor", status: "ERROR" },
+      skipped
+    ]));
+    renderWizard();
+    beginManualRemote();
+    click("Add server");
+    const dialog = await screen.findByRole("dialog", { name: "fixture was partially synced" });
+    const done = within(dialog);
+    for (const marker of [firstSecret, firstUrl, secondSecret, secondUrl]) {
+      expect.soft(dialog).not.toHaveTextContent(marker);
+    }
+    expect(done.getByText("Available in Codex.")).toBeInTheDocument();
+    expect(done.getAllByRole("status").map((warning) => warning.textContent)).toEqual([
+      "Couldn't update CursorThe server configuration update failed.",
+      "Couldn't update ClineThe server configuration update failed.",
+      "Couldn't update VS CodeThis app doesn't support MCP over HTTP.",
+      "Couldn't update an appThe server configuration update failed."
+    ]);
+    expect(done.queryByText(/Kiro/)).not.toBeInTheDocument();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(api.status.syncAll).not.toHaveBeenCalled();
+    for (const action of Object.values(api.auth)) expect(action).not.toHaveBeenCalled();
+  });
 
   it.each([
     { scenario: "direct completion", authRequired: false },
@@ -224,7 +351,7 @@ describe("Add server wizard refinements", () => {
     }
     if (warning) {
       expect(done.getByText("Couldn't update Cursor")).toBeInTheDocument();
-      expect(done.getByText("Fixture app update failed")).toBeInTheDocument();
+      expect(done.getByText("The server configuration update failed.")).toBeInTheDocument();
     } else {
       expect(done.queryByText(/Couldn't update/)).not.toBeInTheDocument();
     }

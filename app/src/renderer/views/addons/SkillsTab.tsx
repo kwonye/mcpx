@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUpCircle, Copy, Download, History, NotebookPen, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import type { Skill } from "@mcpx/core";
 import { Badge, Button, ConfirmDialog, Dialog, EmptyState, InlineAlert, Input, List, ListRow, Menu, SkeletonList, Textarea, useToast } from "../../components/ui";
@@ -150,7 +150,11 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
     openSkill(id);
   }
 
-  if (skills.error && !skills.data) return <InlineAlert tone="danger" title="Couldn't load skills">{errorMessage(skills.error)}</InlineAlert>;
+  if (skills.error && !skills.data) return (
+    <InlineAlert tone="danger" title="Couldn't load skills" action={<Button size="sm" loading={skills.fetching} onClick={() => void skills.refetch()}>Retry</Button>}>
+      {errorMessage(skills.error)}
+    </InlineAlert>
+  );
   if (skills.loading) return <SkeletonList rows={3} label="Loading skills" />;
 
   return (
@@ -279,6 +283,8 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
 
 function NewSkillDialog({ open, existing, onClose, onCreated }: { open: boolean; existing: string[]; onClose: () => void; onCreated: (id: string) => void }) {
   const toast = useToast();
+  const formId = useId();
+  const submitting = useRef(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const create = useMutation(async (id: string) => {
@@ -296,26 +302,39 @@ function NewSkillDialog({ open, existing, onClose, onCreated }: { open: boolean;
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function submit() {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
     const problem = validateSkillName(name, existing);
     setError(problem);
-    if (!problem) void create.run(normalizeSkillName(name));
+    if (problem) return;
+    submitting.current = true;
+    try {
+      await create.run(normalizeSkillName(name));
+    } finally {
+      submitting.current = false;
+    }
+  }
+
+  function close() {
+    if (!submitting.current) onClose();
   }
 
   const id = normalizeSkillName(name);
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="New skill"
       size="sm"
       dismissible={!create.pending}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={create.pending} onClick={submit}>Create</Button></>}
+      footer={<><Button variant="ghost" disabled={create.pending} onClick={close}>Cancel</Button><Button variant="primary" type="submit" form={formId} loading={create.pending}>Create</Button></>}
     >
-      <form className="form-stack" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      <form id={formId} className="form-stack" onSubmit={submit}>
         <Input
           label="Name"
           value={name}
+          readOnly={create.pending}
           onChange={(event) => { setName(event.target.value); setError(null); }}
           placeholder="release-notes"
           error={error ?? create.error}
@@ -329,6 +348,8 @@ function NewSkillDialog({ open, existing, onClose, onCreated }: { open: boolean;
 
 function InstallSkillDialog({ open, onClose, onInstalled }: { open: boolean; onClose: () => void; onInstalled: (id: string) => void }) {
   const toast = useToast();
+  const formId = useId();
+  const submitting = useRef(false);
   const [source, setSource] = useState("");
   const [skillName, setSkillName] = useState("");
   const install = useMutation(async () => {
@@ -346,19 +367,34 @@ function InstallSkillDialog({ open, onClose, onInstalled }: { open: boolean; onC
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current || !source.trim()) return;
+    submitting.current = true;
+    try {
+      await install.run();
+    } finally {
+      submitting.current = false;
+    }
+  }
+
+  function close() {
+    if (!submitting.current) onClose();
+  }
+
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="Install a skill"
       description="From a GitHub repo, git URL or folder that contains a SKILL.md."
       size="sm"
       dismissible={!install.pending}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={install.pending} disabled={!source.trim()} onClick={() => void install.run()}>Install</Button></>}
+      footer={<><Button variant="ghost" disabled={install.pending} onClick={close}>Cancel</Button><Button variant="primary" type="submit" form={formId} loading={install.pending} disabled={!source.trim()}>Install</Button></>}
     >
-      <form className="form-stack" onSubmit={(event) => { event.preventDefault(); if (source.trim()) void install.run(); }}>
-        <Input label="Source" value={source} onChange={(event) => setSource(event.target.value)} placeholder="owner/repo" mono />
-        <Input label="Skill" value={skillName} onChange={(event) => setSkillName(event.target.value)} placeholder="Optional, if the source has several" mono />
+      <form id={formId} className="form-stack" onSubmit={submit}>
+        <Input label="Source" value={source} readOnly={install.pending} onChange={(event) => setSource(event.target.value)} placeholder="owner/repo" mono />
+        <Input label="Skill" value={skillName} readOnly={install.pending} onChange={(event) => setSkillName(event.target.value)} placeholder="Optional, if the source has several" mono />
         {install.error && <InlineAlert tone="danger" title="Couldn't install">{install.error}</InlineAlert>}
       </form>
     </Dialog>
