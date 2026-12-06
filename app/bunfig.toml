@@ -1,0 +1,3 @@
+# Desktop tests run on Vitest (jsdom, React). Stop Bun's test runner from running them.
+[test]
+preload = ["./test/bun-test-guard.ts"]

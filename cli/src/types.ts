@@ -200,7 +200,7 @@ export interface HarnessDescriptor {
   projectConfig?: string;
   skillPath?: string;
   projectSkills?: string;
-  skillLayout?: "dir" | "flat";
+  skillLayout?: "dir";
   pluginComponents?: PluginComponent[];
 }
 export interface ClientAdapter {

@@ -20,7 +20,7 @@ function within(base: string, relative: string): string {
   return target;
 }
 
-export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "dir" | "flat"): void {
+export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "dir"): void {
   if (layout !== "dir") throw new Error("Agent Skills must be projected as directories containing SKILL.md");
   skills = skills.map(skill => {
     const metadata = parseAgentSkill(skill.content);

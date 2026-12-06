@@ -12,7 +12,7 @@ function fixture() { const env = setupTempEnv("skill-projection-"); cleanups.pus
 describe("standard skill projections", () => {
   it("rejects flat output before writing", () => {
     const dir = fixture();
-    expect(() => projectSkillsToDir(dir, [skill("review")], "flat")).toThrow("directories");
+    expect(() => projectSkillsToDir(dir, [skill("review")], "flat" as "dir")).toThrow("directories");
     expect(fs.existsSync(dir)).toBe(false);
   });
   it("projects, updates, and prunes complete skill directories", () => {

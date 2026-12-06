@@ -73,7 +73,7 @@ export interface ClientDefinition {
   /** Client-specific reconciliation after managed entries are merged. */
   afterMerge?(doc: JsonObject, options: SyncClientOptions, managedNames: string[]): void;
   skillsDir(ctx: HostContext): string;
-  skillsLayout: "dir" | "flat";
+  skillsLayout: "dir";
   /** Other skill directories the client reads natively (skills there are not projected again). */
   additionalSkillDirs?(ctx: HostContext): string[];
   /** Native name for a managed server (default `<name> (mcpx)`). */

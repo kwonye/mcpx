@@ -44,6 +44,10 @@ jobs:
         run: bun run typecheck
         working-directory: app
 
+      - name: Repository policy
+        run: bun test test/repo-policy.test.ts
+        working-directory: cli
+
   test:
     # Local pre-push and release gates already run builds/tests; full CI is on demand.
     if: github.event_name == 'workflow_dispatch'
