@@ -316,7 +316,7 @@ mcpx adopt --dry-run
 mcpx adopt --yes
 mcpx harness-mode pi automatic
 mcpx activity
-mcpx package list
+mcpx plugin status
 mcpx undo <operation-id>
 ```
 

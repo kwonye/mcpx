@@ -3,6 +3,7 @@
 // once its exception is gone, never add one for new code.
 import { describe, expect, it } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 
@@ -163,6 +164,27 @@ describe("agent-facing docs", () => {
         if (!fs.existsSync(path.resolve(path.dirname(doc), target))) missing.push(`${rel(doc)}: ${target}`);
       }
     }
+    expect(missing).toEqual([]);
+  });
+
+  it("only shows mcpx commands that exist", () => {
+    // Read the real command tree rather than guessing from source.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "mcpx-help-"));
+    const help = Bun.spawnSync(["bun", "src/cli.ts", "--help"], { cwd: path.join(repo, "cli"), env: { ...process.env, HOME: home, MCPX_NO_UPDATE: "1" } }).stdout.toString();
+    fs.rmSync(home, { recursive: true, force: true });
+    const names = new Set([...help.split("Commands:")[1]?.matchAll(/^  ([a-z][\w-]*)/gm) ?? []].map(([, name]) => name));
+    for (const [, name] of fs.readFileSync(path.join(repo, "cli/src/compat/index.ts"), "utf8").matchAll(/argv\[0\] === "([\w-]+)"/g)) names.add(name);
+    const missing: string[] = [];
+    for (const doc of docs) {
+      const text = fs.readFileSync(doc, "utf8");
+      const fenced = [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].flatMap(([, body]) => body.split("\n"));
+      const inline = [...text.matchAll(/`(mcpx [^`]+)`/g)].map(([, code]) => code).filter(code => code.split(/\s+/).length >= 3);
+      for (const line of [...fenced, ...inline]) {
+        const match = /^\s*(?:\$\s+)?mcpx\s+([a-z][\w-]*)/.exec(line);
+        if (match && !names.has(match[1])) missing.push(`${rel(doc)}: mcpx ${match[1]}`);
+      }
+    }
+    expect(names.size).toBeGreaterThan(10);
     expect(missing).toEqual([]);
   });
 
