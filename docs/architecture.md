@@ -83,17 +83,6 @@ The installed-app flow in `app/e2e/adoption-installed.spec.ts` covers stdio auth
 two-harness sync, native adoption, MCP invocation, and undo. Set
 `MCPX_INSTALLED_APP_PATH` to a packaged app executable to run it.
 
-Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Ubuntu,
-macOS 15, and Windows. That job installs Bun 1.4.0, installs both packages with
-a frozen lockfile, typechecks the desktop app, builds the CLI, and runs the CLI
-and desktop unit tests. It does not package or publish.
-
-The release workflow uses Bun 1.4.0 and frozen dependency installs. Desktop jobs
-run type checking and unit tests on each platform; Linux also runs the full
-Electron suite under Xvfb, including the packaged-app flows. Release versions are
-assigned before compilation, and the packed CLI is checked against the release
-version.
-
 For local `act` validation, select `build-cli` and `build-desktop-linux` with a
 `workflow_dispatch` event, repository event metadata, and a local artifact
 backend. This exercises metadata, build, test, packaging, and artifact upload
