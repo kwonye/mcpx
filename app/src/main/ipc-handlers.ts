@@ -11,6 +11,7 @@ import {
   stopDaemonAsync,
   restartDaemon,
   synchronizeClients,
+  planSynchronization,
   getSecretBackend,
   switchSecretBackend,
   defaultAuthSecretName,
@@ -364,8 +365,8 @@ async function refreshTokenCountsSoon(): Promise<void> {
  * saved config, persist the per-client results, and nudge the gateway to
  * recount context cost in the background.
  */
-async function syncAndPersist(secrets: SecretsManager = new SecretsManager()): Promise<SyncSummary> {
-  const summary = await synchronizeClients({}, secrets);
+async function syncAndPersist(secrets: SecretsManager = new SecretsManager(), targetClients?: string[]): Promise<SyncSummary> {
+  const summary = await synchronizeClients(targetClients?.length ? { targetClients } : {}, secrets);
   void refreshTokenCountsSoon();
   return summary;
 }
@@ -560,8 +561,10 @@ export function registerIpcHandlers(options: { controlService?: boolean } = {}):
     return tokenCountsInFlight;
   });
 
-  handle(IPC.SYNC_ALL, async () => {
-    const summary = await syncAndPersist();
+  handle(IPC.SYNC_PLAN, (targets) => planSynchronization(targets));
+
+  handle(IPC.SYNC_ALL, async (targets) => {
+    const summary = await syncAndPersist(new SecretsManager(), targets);
     if (!summary.hasErrors) safeMarkTelemetryMilestone("first_sync_succeeded");
     return summary;
   }, "client_sync");

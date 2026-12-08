@@ -86,6 +86,18 @@ export type { ServiceResult, ServiceStatus, ServiceOptions, ServiceInstallOption
 // Sync
 export { synchronizeClients, syncAllClients, getGatewayUrl, getGatewayInternalUrl, persistSyncState } from "./sync.js";
 export type { SyncOptions, SyncSummary } from "./sync.js";
+export { planSynchronization } from "./sync-plan.js";
+export type {
+  SyncPlan,
+  HarnessSyncPlan,
+  SyncPlanChange,
+  SyncPlanFieldDiff,
+  SyncPlanAction,
+  SyncPlanConflictKind,
+  SyncPlanFieldDiffKind,
+  SyncPlanHarnessStatus,
+  SyncPlanOptions
+} from "./sync-plan.js";
 
 // Registry (server add/remove)
 export { addServer, removeServer, updateServer, setServerEnabled, setProjectServerEnabled, registerProject, unregisterProject, ensureGatewayToken, rotateGatewayToken } from "./registry.js";

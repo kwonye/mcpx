@@ -4,6 +4,7 @@ import { mutateConfig } from "./config-store.js";
 import { SecretsManager } from "./secrets.js";
 import { addServer, updateServer, removeServer, setServerEnabled, setProjectServerEnabled, registerProject, unregisterProject } from "./registry.js";
 import { synchronizeClients } from "./sync.js";
+import { planSynchronization } from "./sync-plan.js";
 import { listHarnesses } from "./harnesses.js";
 import { planAdoption, applyAdoption, protectServerSecrets, adoptionPlanSchema } from "./adoption.js";
 import { listOperations, rollbackOperation } from "./operations.js";
@@ -48,6 +49,7 @@ export async function managementCommand(method: string, raw: unknown[]): Promise
     return { id, mode };
   }
   if (method === "sync") return syncManaged(z.tuple([z.array(string).optional()]).parse(raw)[0]);
+  if (method === "sync.plan") return planSynchronization(z.tuple([z.array(string).optional()]).parse(raw)[0]);
   if (method === "server.add" || method === "server.update" || method === "server.command") {
     const [name, spec, resolvedSecrets] = method === "server.command" ? (() => { const [command] = z.tuple([string]).parse(raw); const parsed = parseCliAddCommand(command); return [parsed.name, parsed.spec, undefined] as const; })() : z.tuple([string, serverSchema, z.record(z.string(), z.string()).optional()]).parse(raw);
     const secrets = new SecretsManager();

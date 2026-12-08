@@ -35,6 +35,8 @@ describe("preload bridge", () => {
     invokeMock.mockResolvedValue("ok");
     await expect(api.servers.setEnabled("github", false)).resolves.toBe("ok");
     expect(invokeMock).toHaveBeenCalledWith(IPC.SET_SERVER_ENABLED, "github", false);
+    await expect(api.status.planSync(["claude"])).resolves.toBe("ok");
+    expect(invokeMock).toHaveBeenCalledWith(IPC.SYNC_PLAN, ["claude"]);
   });
 
   it("strips Electron's remote-method prefix from errors", async () => {

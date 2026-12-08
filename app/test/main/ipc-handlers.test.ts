@@ -34,6 +34,7 @@ const core = {
   stopDaemonAsync: vi.fn(async () => ({ stopped: true, message: "stopped" })),
   restartDaemon: vi.fn(async () => ({ started: true, pid: 7, port: 37373, message: "restarted" })),
   synchronizeClients: vi.fn(async () => syncSummary),
+  planSynchronization: vi.fn(() => ({ revision: 1, gatewayUrl: "http://127.0.0.1:37373/mcp", harnesses: [], summary: { clients: 0, clientsWithChanges: 0, clientsWithConflicts: 0, clientsBlockedOrError: 0, create: 0, update: 0, remove: 0, conflict: 0, unchanged: 0, documentChanges: 0 } })),
   getSecretBackend: vi.fn(() => "file"),
   switchSecretBackend: vi.fn((backend: string) => ({ backend, changed: true, migrated: [], preserved: [] })),
   defaultAuthSecretName: vi.fn((server: string, target: { kind: string; key: string }) => `auth_${server}_${target.kind}_${target.key.toLowerCase()}`),
@@ -200,6 +201,28 @@ describe("status", () => {
     expect(await invoke(IPC.GET_TOKEN_COUNTS)).toEqual({ gatewayRunning: true, counts: { github: { tools: 1, resources: 0, prompts: 0, total: 900 } }, totalGlobalTokens: 900, totalProjectTokens: {} });
     core.getDaemonStatus.mockReturnValueOnce({ running: false, pid: 0, port: 0, pidFile: "", logFile: "" });
     expect(await invoke(IPC.GET_TOKEN_COUNTS)).toMatchObject({ gatewayRunning: false, counts: {} });
+  });
+
+  it("SYNC_PLAN runs read-only in-process, passes optional targets, and rejects malformed inputs", async () => {
+    await load({ controlService: true });
+    await invoke(IPC.SYNC_PLAN);
+    expect(core.planSynchronization).toHaveBeenLastCalledWith(undefined);
+    await invoke(IPC.SYNC_PLAN, ["claude"]);
+    expect(core.planSynchronization).toHaveBeenLastCalledWith(["claude"]);
+    expect(core.ensureControlService).not.toHaveBeenCalled();
+    expect(core.controlRequest).not.toHaveBeenCalled();
+    expect(core.synchronizeClients).not.toHaveBeenCalled();
+
+    await expect(invoke(IPC.SYNC_PLAN, [""])).rejects.toMatchObject({ code: "validation_error" });
+    await expect(invoke(IPC.SYNC_PLAN, [42])).rejects.toMatchObject({ code: "validation_error" });
+  });
+
+  it("SYNC_ALL forwards optional target clients and preserves 0-arg calls", async () => {
+    await load();
+    await invoke(IPC.SYNC_ALL);
+    expect(core.synchronizeClients).toHaveBeenLastCalledWith({}, expect.anything());
+    await invoke(IPC.SYNC_ALL, ["claude"]);
+    expect(core.synchronizeClients).toHaveBeenLastCalledWith({ targetClients: ["claude"] }, expect.anything());
   });
 });
 

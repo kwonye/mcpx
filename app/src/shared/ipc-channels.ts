@@ -16,6 +16,7 @@ export const IPC = {
   // Status + gateway
   GET_STATUS: "mcpx:get-status",
   GET_TOKEN_COUNTS: "mcpx:get-token-counts",
+  SYNC_PLAN: "mcpx:sync-plan",
   SYNC_ALL: "mcpx:sync-all",
   DAEMON_START: "mcpx:daemon-start",
   DAEMON_STOP: "mcpx:daemon-stop",

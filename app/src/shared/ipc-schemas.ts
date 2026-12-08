@@ -63,7 +63,8 @@ export const ipcSchemas = {
 
   [IPC.GET_STATUS]: none,
   [IPC.GET_TOKEN_COUNTS]: none,
-  [IPC.SYNC_ALL]: none,
+  [IPC.SYNC_PLAN]: z.tuple([z.array(nonEmpty).optional()]),
+  [IPC.SYNC_ALL]: z.tuple([z.array(nonEmpty).optional()]),
   [IPC.DAEMON_START]: none,
   [IPC.DAEMON_STOP]: none,
   [IPC.DAEMON_RESTART]: none,

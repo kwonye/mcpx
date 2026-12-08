@@ -203,7 +203,7 @@ export function loadConfig(configPath = getConfigPath()): McpxConfig {
   try {
     const content = fs.readFileSync(configPath, "utf8");
     raw = JSON.parse(content);
-  } catch (err) {
+  } catch {
     // Corrupt JSON file — backup and throw
     const backupPath = `${configPath}.invalid-${Date.now()}`;
     try {
@@ -212,7 +212,7 @@ export function loadConfig(configPath = getConfigPath()): McpxConfig {
       // best-effort backup
     }
     const message = `Failed to parse config file at ${configPath}.`;
-    throw new ConfigLoadError(configPath, `${message} Backed up to ${backupPath}.`, [`JSON parse error: ${(err as Error).message}`]);
+    throw new ConfigLoadError(configPath, `${message} Backed up to ${backupPath}.`, ["Invalid JSON syntax."]);
   }
 
   const parsed = configSchema.safeParse(raw);

@@ -48,8 +48,8 @@ function readDocument(format: ConfigFormat, filePath: string, displayName: strin
     if (format === "toml") return parseToml(text) as JsonObject;
     if (format === "yaml") return (YAML.parse(text) ?? {}) as JsonObject;
     return JSON.parse(text) as JsonObject;
-  } catch (error) {
-    throw new Error(`${displayName} config at ${filePath} could not be parsed as ${format.toUpperCase()} (${(error as Error).message}); refusing to overwrite it.`);
+  } catch {
+    throw new Error(`${displayName} config at ${filePath} could not be parsed as ${format.toUpperCase()}; refusing to overwrite it.`);
   }
 }
 

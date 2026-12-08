@@ -8,7 +8,14 @@ import { getClientDefinition } from "../adapters/catalogue.js";
 export function readNativeDocument(file: string): Record<string, any> {
   if (!fs.existsSync(file)) return {};
   const text = fs.readFileSync(file, "utf8");
-  return z.record(z.string(), z.unknown()).parse(file.endsWith(".toml") ? TOML.parse(text) : /\.ya?ml$/.test(file) ? YAML.parse(text) : JSON.parse(text));
+  if (text.trim().length === 0) return {};
+  const format = file.endsWith(".toml") ? "TOML" : /\.ya?ml$/.test(file) ? "YAML" : "JSON";
+  try {
+    const parsed = format === "TOML" ? TOML.parse(text) : format === "YAML" ? (YAML.parse(text) ?? {}) : JSON.parse(text);
+    return z.record(z.string(), z.unknown()).parse(parsed);
+  } catch {
+    throw new Error(`Configuration at ${file} could not be parsed as a valid ${format} object.`);
+  }
 }
 /** The client's server map, at the container path its catalogue entry declares. */
 export function nativeServers(harness: string, document: Record<string, any>): Record<string, any> {

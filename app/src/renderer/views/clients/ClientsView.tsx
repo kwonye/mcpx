@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, RefreshCw, RotateCw, ScanSearch } from "lucide-react";
+import { AppWindow, FileDiff, RefreshCw, RotateCw, ScanSearch } from "lucide-react";
 import type { StatusReport } from "@mcpx/core";
-import { Badge, Button, InlineAlert, List, ListRow, Menu, Section, SkeletonList, StatusLabel, useToast } from "../../components/ui";
-import type { AdoptionPlan, HarnessInstallation, SyncMode } from "../../../shared/ipc-contract";
+import { Badge, Button, InlineAlert, List, ListRow, Menu, Section, SkeletonList, StatusLabel, useToast, type MenuItem } from "../../components/ui";
+import type { AdoptionPlan, HarnessInstallation, SyncMode, SyncPlan } from "../../../shared/ipc-contract";
 import { api } from "../../lib/api";
 import { CLIENT_NAMES, clientName, deriveClientState, installationName, type ClientState } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
@@ -14,6 +14,7 @@ import { refreshStatus, useStatus } from "../../hooks/useServers";
 import { MANAGEMENT_KEY, useManagementSnapshot } from "../../hooks/useManagement";
 import { AdoptionDialog } from "./AdoptionDialog";
 import { ActivitySection } from "./ActivitySection";
+import { SyncPreviewDialog } from "./SyncPreviewDialog";
 import "./ClientsView.css";
 
 export interface ClientEntry {
@@ -101,6 +102,8 @@ export function ClientsView() {
   const toast = useToast();
   const [plan, setPlan] = useState<AdoptionPlan | null>(null);
   const adoptionReviewActive = useRef(false);
+  const [syncPreview, setSyncPreview] = useState<{ plan: SyncPlan; targets?: string[] } | null>(null);
+  const syncPreviewActive = useRef(false);
   const [failures, setFailures] = useState<Array<{ clientId: string; message?: string }>>([]);
 
   const entries = useMemo(() => {
@@ -110,9 +113,9 @@ export function ClientsView() {
   const installed = entries.filter((entry) => entry.detected).sort((a, b) => a.name.localeCompare(b.name));
   const missing = entries.filter((entry) => !entry.detected).sort((a, b) => a.name.localeCompare(b.name));
 
-  const sync = useMutation(async () => {
+  async function executeSync(targets?: string[]) {
     setFailures([]);
-    const summary = await api().status.syncAll();
+    const summary = targets?.length ? await api().status.syncAll(targets) : await api().status.syncAll();
     await Promise.all([refreshStatus(), invalidate(MANAGEMENT_KEY)]);
     const failed = summary.results.filter((result) => result.status === "ERROR");
     setFailures(failed);
@@ -132,7 +135,23 @@ export function ClientsView() {
     } else if (failed.length === 0) {
       toast.success("Sync complete", synced > 0 ? `${plural(synced, "app")} up to date. Restart open apps to pick up changes.` : undefined);
     }
-  });
+  }
+
+  const sync = useMutation(() => executeSync());
+  const preview = useMutation((targets?: string[]) => api().status.planSync(targets));
+
+  async function openSyncPreview(targets?: string[]) {
+    if (syncPreviewActive.current) return;
+    syncPreviewActive.current = true;
+    const result = await preview.run(targets);
+    if (result.ok) setSyncPreview({ plan: result.value, targets });
+    else syncPreviewActive.current = false;
+  }
+
+  function closeSyncPreview() {
+    syncPreviewActive.current = false;
+    setSyncPreview(null);
+  }
 
   const scan = useMutation((harnesses?: string[]) => api().management.planAdoption(harnesses));
   async function reviewAdoption(harnesses?: string[]) {
@@ -167,6 +186,7 @@ export function ClientsView() {
         description="The AI apps on this computer that mcpx keeps connected to your servers and skills."
         actions={
           <>
+            <Button icon={FileDiff} loading={preview.pending} onClick={() => void openSyncPreview()}>Preview changes</Button>
             <Button icon={ScanSearch} loading={scan.pending} onClick={() => void reviewAdoption()}>Find existing setups</Button>
             <Button variant="primary" icon={RefreshCw} loading={sync.pending} onClick={() => void sync.run()}>Sync now</Button>
           </>
@@ -175,6 +195,7 @@ export function ClientsView() {
       <PageBody>
         <div className="view-stack">
           {sync.error && <InlineAlert tone="danger" title="Sync didn't finish" onDismiss={sync.reset}>{sync.error}</InlineAlert>}
+          {preview.error && <InlineAlert tone="danger" title="Couldn't preview sync changes" onDismiss={preview.reset}>{preview.error}</InlineAlert>}
           {scan.error && <InlineAlert tone="danger" title="Couldn't look for existing setups" onDismiss={scan.reset}>{scan.error}</InlineAlert>}
           {failures.length > 0 && (
             <InlineAlert tone="warning" title={`${plural(failures.length, "app")} couldn't be updated`} onDismiss={() => setFailures([])}>
@@ -212,7 +233,15 @@ export function ClientsView() {
               <Section title="On this computer" description="Supported apps detected on this computer." variant="plain">
                 {installed.length > 0 ? (
                   <List label="Installed apps">
-                    {installed.map((entry) => <ClientRow key={entry.id} entry={entry} statusReadFailed={statusReadFailed} onScan={() => void reviewAdoption(entry.harnessId ? [entry.harnessId] : undefined)} />)}
+                    {installed.map((entry) => (
+                  <ClientRow
+                    key={entry.id}
+                    entry={entry}
+                    statusReadFailed={statusReadFailed}
+                    onPreview={() => void openSyncPreview(entry.harnessId ? [entry.harnessId] : undefined)}
+                    onScan={() => void reviewAdoption(entry.harnessId ? [entry.harnessId] : undefined)}
+                  />
+                ))}
                   </List>
                 ) : (
                   <p className="text-muted">
@@ -233,11 +262,29 @@ export function ClientsView() {
         </div>
       </PageBody>
       {plan && <AdoptionDialog key={plan.id} plan={plan} onClose={closeAdoptionReview} />}
+      {syncPreview && (
+        <SyncPreviewDialog
+          plan={syncPreview.plan}
+          targets={syncPreview.targets}
+          onApply={executeSync}
+          onClose={closeSyncPreview}
+        />
+      )}
     </>
   );
 }
 
-function ClientRow({ entry, statusReadFailed, onScan }: { entry: ClientEntry; statusReadFailed?: boolean; onScan?: () => void }) {
+function ClientRow({
+  entry,
+  statusReadFailed,
+  onPreview,
+  onScan
+}: {
+  entry: ClientEntry;
+  statusReadFailed?: boolean;
+  onPreview?: () => void;
+  onScan?: () => void;
+}) {
   const toast = useToast();
   const syncTime = relativeTime(entry.lastSyncAt);
   const setMode = useMutation(async (mode: SyncMode) => {
@@ -258,6 +305,11 @@ function ClientRow({ entry, statusReadFailed, onScan }: { entry: ClientEntry; st
     ? [countLabel, syncTime ? `${syncLabel} ${syncTime}` : null, location].filter(Boolean).join(" · ")
     : entry.state.detail;
 
+  const menuItems: MenuItem[] = [
+    ...(onPreview ? [{ label: "Preview changes", icon: FileDiff, onSelect: onPreview }] : []),
+    ...(onScan ? [{ label: "Find existing setup", icon: ScanSearch, onSelect: onScan }] : [])
+  ];
+
   return (
     <ListRow
       tone={entry.detected ? "default" : "muted"}
@@ -273,7 +325,7 @@ function ClientRow({ entry, statusReadFailed, onScan }: { entry: ClientEntry; st
               {(Object.keys(MODE_LABEL) as SyncMode[]).map((mode) => <option key={mode} value={mode}>{MODE_LABEL[mode]}</option>)}
             </select>
           </label>
-          {onScan && <Menu label={`More actions for ${entry.name}`} size="sm" items={[{ label: "Find existing setup", icon: ScanSearch, onSelect: onScan }]} />}
+          {menuItems.length > 0 && <Menu label={`More actions for ${entry.name}`} size="sm" items={menuItems} />}
         </>
       ) : undefined}
     >

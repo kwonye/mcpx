@@ -50,6 +50,23 @@ export const telemetryStatus = (acknowledged = true) => ({
 });
 
 const sync = { gatewayUrl: "", imports: {}, results: [], hasErrors: false };
+const emptySyncPlan = {
+  revision: 1,
+  gatewayUrl: "http://127.0.0.1:37373/mcp",
+  harnesses: [],
+  summary: {
+    clients: 0,
+    clientsWithChanges: 0,
+    clientsWithConflicts: 0,
+    clientsBlockedOrError: 0,
+    create: 0,
+    update: 0,
+    remove: 0,
+    conflict: 0,
+    unchanged: 0,
+    documentChanges: 0
+  }
+};
 
 /** A complete window.mcpx with harmless defaults; override per test. */
 export function createApi() {
@@ -65,6 +82,7 @@ export function createApi() {
     status: {
       get: vi.fn(async () => statusReport()),
       tokenCounts: vi.fn(async () => ({ gatewayRunning: true, counts: {}, totalGlobalTokens: 0, totalProjectTokens: {} })),
+      planSync: vi.fn(async () => emptySyncPlan),
       syncAll: vi.fn(async () => sync)
     },
     gateway: { start: vi.fn(async () => ({ started: true, pid: 1, port: 1, message: "" })), stop: vi.fn(async () => ({ stopped: true, message: "" })), restart: vi.fn(async () => ({ started: true, pid: 1, port: 1, message: "" })) },

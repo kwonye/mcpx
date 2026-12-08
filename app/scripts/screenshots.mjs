@@ -72,6 +72,12 @@ function installStub({ platform, data }) {
         return data.status;
       },
       tokenCounts: async () => { if (data.slowTokens) await wait(60_000); return data.tokens; },
+      planSync: ok({
+        revision: 1,
+        gatewayUrl: "http://127.0.0.1:37373/mcp",
+        harnesses: [],
+        summary: { clients: 0, clientsWithChanges: 0, clientsWithConflicts: 0, clientsBlockedOrError: 0, create: 0, update: 0, remove: 0, conflict: 0, unchanged: 0, documentChanges: 0 }
+      }),
       syncAll: ok({ results: [], hasErrors: false })
     },
     gateway: { start: ok({}), stop: ok({ stopped: true }), restart: ok({}) },

@@ -73,7 +73,7 @@ export function getGatewayInternalUrl(config: McpxConfig, pathname: string): str
   return `http://127.0.0.1:${config.gateway.port}${normalizedPath}`;
 }
 
-function buildProjectScopes(config: McpxConfig): ProjectScope[] {
+export function buildProjectScopes(config: McpxConfig): ProjectScope[] {
   const globallyEnabled = new Set(
     Object.entries(config.servers)
       .filter(([, spec]) => isServerEnabled(spec))

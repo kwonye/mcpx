@@ -68,6 +68,7 @@ const api = {
   status: {
     get: bind(IPC.GET_STATUS),
     tokenCounts: bind(IPC.GET_TOKEN_COUNTS),
+    planSync: bind(IPC.SYNC_PLAN),
     syncAll: bind(IPC.SYNC_ALL)
   },
 

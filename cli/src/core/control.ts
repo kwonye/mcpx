@@ -112,7 +112,7 @@ export function createManagementApi(): ManagementApi {
         return managementCommand(input.method, input.args);
       };
       const result = input.method === "snapshot" ? await work() : await coordinate(async () => {
-        if (input.method === "adoption.plan") return work();
+        if (input.method === "adoption.plan" || input.method === "sync.plan") return work();
         const operation: Operation = { id: crypto.randomUUID(), label: input.method, phase: "applying", progress: 0, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
         saveOperation(operation);
         try {

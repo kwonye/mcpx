@@ -9,10 +9,14 @@ import type {
   AdoptionPlan,
   DaemonStartResult,
   HarnessInstallation,
+  HarnessSyncPlan,
   ManagementSnapshot,
   Operation,
   SecretBackendSwitchResult,
   SyncMode,
+  SyncPlan,
+  SyncPlanChange,
+  SyncPlanFieldDiff,
   ManagedMarketplace,
   ManagedPlugin,
   MarketplaceCatalog,
@@ -177,7 +181,8 @@ export interface IpcContract {
 
   [IPC.GET_STATUS]: [[], StatusReport];
   [IPC.GET_TOKEN_COUNTS]: [[], TokenCountsReport];
-  [IPC.SYNC_ALL]: [[], SyncSummary];
+  [IPC.SYNC_PLAN]: [[targets?: string[]], SyncPlan];
+  [IPC.SYNC_ALL]: [[targets?: string[]], SyncSummary];
   [IPC.DAEMON_START]: [[], DaemonStartResult];
   [IPC.DAEMON_STOP]: [[], { stopped: boolean; message: string }];
   [IPC.DAEMON_RESTART]: [[], DaemonStartResult];
@@ -263,4 +268,4 @@ export type InvokeChannel = keyof IpcContract;
 export type IpcArgs<C extends InvokeChannel> = IpcContract[C][0];
 export type IpcResult<C extends InvokeChannel> = IpcContract[C][1];
 
-export type { AdoptionPlan, HarnessInstallation, ManagementSnapshot, Operation, SyncMode };
+export type { AdoptionPlan, HarnessInstallation, HarnessSyncPlan, ManagementSnapshot, Operation, SyncMode, SyncPlan, SyncPlanChange, SyncPlanFieldDiff };
