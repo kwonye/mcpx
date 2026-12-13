@@ -23,6 +23,18 @@ import {
   type TelemetryPreferences
 } from "./telemetry.js";
 
+function sanitizeAnalyticsError(error: unknown): Error {
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const redacted = rawMessage
+    .replace(/https?:\/\/\S+/gi, "<url>")
+    .replace(/Bearer\s+\S+/gi, "Bearer <redacted>")
+    .replace(/secret:\/\/\S+/gi, "secret://<redacted>")
+    .replace(/(?:[A-Za-z]:)?(?:\/[^\s"']+)+/g, "<path>");
+  const sanitized = new Error(redacted.slice(0, 200));
+  sanitized.name = error instanceof Error ? error.name : "Error";
+  return sanitized;
+}
+
 // ---------------------------------------------------------------------------
 // Machine ID — stable anonymous identifier stored in the mcpx config dir.
 // ---------------------------------------------------------------------------
@@ -94,9 +106,11 @@ function getClient(channel: AnalyticsChannel): PostHog | null {
 
   _client = new PostHog(apiKey, {
     host: readHost(),
+    disableGeoip: true,
+    privacyMode: true,
     flushAt: 1,
     flushInterval: 0,
-    enableExceptionAutocapture: preferences.errorReportingEnabled,
+    enableExceptionAutocapture: false,
   });
 
   return _client;
@@ -124,10 +138,14 @@ export function capture(
   const client = getClient("usage");
   if (!client) return;
 
+  const distinctId = loadTelemetryPreferences().installationId ?? getMachineId();
   client.capture({
-    distinctId: getMachineId(),
+    distinctId,
     event,
-    properties,
+    properties: {
+      ...(properties ?? {}),
+      $ip: 0
+    },
   });
 }
 
@@ -139,7 +157,12 @@ export function captureException(error: unknown, additionalProperties?: Record<s
   const client = getClient("errors");
   if (!client) return;
 
-  client.captureException(error, getMachineId(), additionalProperties);
+  const safeError = sanitizeAnalyticsError(error);
+  const distinctId = loadTelemetryPreferences().installationId ?? getMachineId();
+  client.captureException(safeError, distinctId, {
+    ...(additionalProperties ?? {}),
+    $ip: 0
+  });
 }
 
 /**

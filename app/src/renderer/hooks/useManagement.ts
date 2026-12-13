@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import type { ManagementSnapshot } from "../../shared/ipc-contract";
 import { api } from "../lib/api";
 import { invalidate, useQuery } from "../lib/query";
-import { STATUS_KEY } from "./useServers";
-import { MARKETPLACES_KEY, PLUGINS_KEY, SKILLS_KEY } from "./useAddons";
+import { STATUS_KEY, TOKENS_KEY } from "./useServers";
+import { LISTINGS_KEY, MARKETPLACES_KEY, PLUGINS_KEY, SKILLS_KEY } from "./useAddons";
 
 export const MANAGEMENT_KEY = "management";
 
@@ -22,7 +22,7 @@ export function useManagementEvents(): void {
     const unsubscribe = api().management.onChange(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        void invalidate(MANAGEMENT_KEY, STATUS_KEY, PLUGINS_KEY, SKILLS_KEY, MARKETPLACES_KEY);
+        void invalidate(MANAGEMENT_KEY, STATUS_KEY, TOKENS_KEY, PLUGINS_KEY, LISTINGS_KEY, SKILLS_KEY, MARKETPLACES_KEY);
       }, 150);
     });
     return () => {

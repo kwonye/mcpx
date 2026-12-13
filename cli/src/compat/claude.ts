@@ -46,41 +46,58 @@ function parseClaudeFlags(argv: string[]): ParsedClaudeFlags {
     const arg = flagRegion[i];
 
     if (arg === "--header" || arg === "-H") {
-      const value = flagRegion[i + 1];
-      if (value && !value.startsWith("-")) {
-        headers.push(value);
-        i++; // Skip the value
+      if (i + 1 < flagRegion.length) {
+        const value = flagRegion[i + 1];
+        if (value && !value.startsWith("-")) {
+          headers.push(value);
+          i++;
+        } else {
+          headers.push("");
+        }
       } else {
-        // Header without value - will be caught by validation
         headers.push("");
       }
+    } else if (arg.startsWith("--header=")) {
+      headers.push(arg.slice("--header=".length));
     } else if (arg === "--env" || arg === "-e") {
-      const value = flagRegion[i + 1];
-      if (value && !value.startsWith("-")) {
-        envVars.push(value);
-        i++; // Skip the value
+      if (i + 1 < flagRegion.length) {
+        const value = flagRegion[i + 1];
+        if (value && !value.startsWith("-")) {
+          envVars.push(value);
+          i++;
+        } else {
+          envVars.push("");
+        }
       } else {
-        // Env without value - will be caught by validation
         envVars.push("");
       }
-    } else if (arg === "--scope") {
+    } else if (arg.startsWith("--env=")) {
+      envVars.push(arg.slice("--env=".length));
+    } else if (arg === "--scope" || arg === "-s" || arg.startsWith("--scope=")) {
       hasScope = true;
-    } else if (arg === "--transport") {
-      const value = flagRegion[i + 1];
-      if (value && value.toLowerCase() === "sse") {
+      if ((arg === "--scope" || arg === "-s") && i + 1 < flagRegion.length) i++;
+    } else if (arg === "--transport" || arg === "-t") {
+      if (i + 1 < flagRegion.length) {
+        const value = flagRegion[i + 1];
+        if (value && value.toLowerCase() === "sse") {
+          hasTransportSSE = true;
+        }
+        i++;
+      }
+    } else if (arg.startsWith("--transport=")) {
+      if (arg.slice("--transport=".length).toLowerCase() === "sse") {
         hasTransportSSE = true;
       }
-      i++; // Skip the value
     } else if (arg === "--" || arg.startsWith("-")) {
       // Other flags - ignore for now, they'll be handled by positional parsing
     }
   }
 
-  // Check for JSON input (piped JSON or --json flag)
-  hasJsonInput = argv.some((arg) => arg === "--json" || arg.startsWith("{"));
+  // Check for JSON input (piped JSON or --json flag) only before `--`
+  hasJsonInput = flagRegion.some((arg) => arg === "--json" || arg.startsWith("{"));
 
-  // Check for desktop import patterns
-  hasDesktopImport = argv.some(
+  // Check for desktop import patterns only before `--`
+  hasDesktopImport = flagRegion.some(
     (arg) => arg === "--from-desktop" || arg.includes("claude_desktop_config")
   );
 
@@ -100,67 +117,26 @@ function parseClaudeFlags(argv: string[]): ParsedClaudeFlags {
  */
 function extractPositionalArgs(argv: string[]): string[] {
   const separatorIndex = argv.indexOf("--");
-  
-  if (separatorIndex === -1) {
-    // No separator - extract non-flag arguments
-    const positional: string[] = [];
-    let skipNext = false;
+  const flagRegion = separatorIndex === -1 ? argv : argv.slice(0, separatorIndex);
+  const afterSeparator = separatorIndex === -1 ? [] : argv.slice(separatorIndex + 1);
+  const positional: string[] = [];
+  let skipNext = false;
 
-    for (let i = 0; i < argv.length; i++) {
-      if (skipNext) {
-        skipNext = false;
-        continue;
-      }
-
-      const arg = argv[i];
-
-      // Skip known flags and their values
-      if (arg === "--header" || arg === "-H" || arg === "--env" || arg === "-e" || arg === "--transport" || arg === "--scope") {
-        skipNext = true;
-        continue;
-      }
-
-      // Skip other flags
-      if (arg.startsWith("-")) {
-        continue;
-      }
-
-      positional.push(arg);
+  for (let i = 0; i < flagRegion.length; i++) {
+    if (skipNext) {
+      skipNext = false;
+      continue;
     }
-
-    return positional;
-  } else {
-    // With separator - everything before is flags/positionals, everything after is command args
-    const beforeSeparator = argv.slice(0, separatorIndex);
-    const afterSeparator = argv.slice(separatorIndex + 1);
-
-    // Extract positionals from before separator
-    const positional: string[] = [];
-    let skipNext = false;
-
-    for (let i = 0; i < beforeSeparator.length; i++) {
-      if (skipNext) {
-        skipNext = false;
-        continue;
-      }
-
-      const arg = beforeSeparator[i];
-
-      if (arg === "--header" || arg === "-H" || arg === "--env" || arg === "-e" || arg === "--transport" || arg === "--scope") {
-        skipNext = true;
-        continue;
-      }
-
-      if (arg.startsWith("-")) {
-        continue;
-      }
-
-      positional.push(arg);
+    const arg = flagRegion[i];
+    if (arg === "--header" || arg === "-H" || arg === "--env" || arg === "-e" || arg === "--transport" || arg === "-t" || arg === "--scope" || arg === "-s") {
+      skipNext = true;
+      continue;
     }
-
-    // Combine with command args after separator
-    return [...positional, "--", ...afterSeparator];
+    if (arg.startsWith("-")) continue;
+    positional.push(arg);
   }
+
+  return separatorIndex === -1 ? positional : [...positional, "--", ...afterSeparator];
 }
 
 /**
@@ -279,27 +255,19 @@ export function parseClaudeArgs(argv: string[]): ClaudeParseResult {
 
     const name = beforeSeparator[0];
 
-    // Build normalized args for stdio
-    // mcpx add <name> <command> [args...] --env KEY=VALUE...
+    // Build normalized args for stdio:
+    // mcpx add <name> [--env KEY=VALUE...] [--header K=V...] -- <command> [args...]
     const normalized: string[] = [name!];
 
-    // Add command and args
-    if (afterSeparator.length > 0) {
-      normalized.push(afterSeparator[0]!);
-      if (afterSeparator.length > 1) {
-        normalized.push(...afterSeparator.slice(1));
-      }
-    }
-
-    // Add env vars
     for (const envVar of flags.envVars) {
       normalized.push("--env", envVar);
     }
 
-    // Add headers (if any - unusual for stdio but allow passthrough, converted)
     for (const header of convertedHeaders) {
       normalized.push("--header", header);
     }
+
+    normalized.push("--", ...afterSeparator);
 
     return { normalizedArgs: normalized };
   }

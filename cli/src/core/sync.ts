@@ -11,6 +11,7 @@ import type {
   ProjectScope,
   SyncImportReport,
   SyncResult,
+  UpstreamServerSpec,
 } from "../types.js";
 import { isServerEnabled } from "../types.js";
 import { managedGatewayEntryName } from "../adapters/utils/index.js";
@@ -162,6 +163,22 @@ function selectAdapters(config: McpxConfig, opts: SyncOptions): { adapters: Clie
   return { adapters, notInstalled, installationOf: (id) => byId.get(id) };
 }
 
+function resolveSpecSecrets(spec: UpstreamServerSpec, secrets: SecretsManager): UpstreamServerSpec {
+  const copy = structuredClone(spec);
+  const values: Record<string, string> | undefined = copy.transport === "http" ? copy.headers : copy.env;
+  if (!values) return copy;
+  for (const [key, value] of Object.entries(values)) {
+    if (value.startsWith("secret://")) {
+      try {
+        values[key] = secrets.resolveMaybeSecret(value);
+      } catch {
+        // leave unresolved ref as-is
+      }
+    }
+  }
+  return copy;
+}
+
 function runImportPhase(
   adapters: ClientAdapter[],
   config: McpxConfig,
@@ -205,7 +222,7 @@ function runImportPhase(
           continue;
         }
 
-        if (serverSpecsEqual(existing, candidate.spec)) {
+        if (serverSpecsEqual(existing, candidate.spec) || serverSpecsEqual(resolveSpecSecrets(existing, secrets), resolveSpecSecrets(candidate.spec, secrets))) {
           imports.duplicates.push({
             clientId: candidate.clientId,
             configPath: candidate.configPath,
@@ -246,12 +263,28 @@ function runImportPhase(
 
 function runSkillsPhase(config: McpxConfig, adapters: ClientAdapter[], skills: ReturnType<typeof listSkills>, installationOf: InstallationLookup): SyncSummary["phaseErrors"] {
   const phaseErrors: SyncSummary["phaseErrors"] = [];
+  const realpathCache = new Map<string, string | null>();
+  const cachedRealpath = (p: string): string | null => {
+    if (realpathCache.has(p)) return realpathCache.get(p) ?? null;
+    try {
+      const resolved = fs.realpathSync(p);
+      realpathCache.set(p, resolved);
+      return resolved;
+    } catch {
+      realpathCache.set(p, null);
+      return null;
+    }
+  };
+
   for (const adapter of adapters) {
     if (adapter.syncSkills) {
       try {
         const installation = installationOf(adapter.id)!;
         const visible = skills.filter(skill => (!skill.scope || skill.scope === installation.projectPath) && skill.ownerHarness !== installation.harness && skillVisible(config, skill.id, installation.projectPath) && !(installation.scope === "global" && adapter.additionalSkillDirectories?.().some(directory => {
-          try { return Boolean(skill.root && fs.realpathSync(path.join(directory, skill.id)) === fs.realpathSync(skill.root)); } catch { return false; }
+          if (!skill.root) return false;
+          const a = cachedRealpath(path.join(directory, skill.id));
+          const b = cachedRealpath(skill.root);
+          return Boolean(a && b && a === b);
         })));
         if (installation.scope === "project") projectSkillsToDir(installation.skillPaths[0], visible, adapter.descriptor?.skillLayout ?? "dir");
         else adapter.syncSkills(visible);
@@ -319,6 +352,7 @@ function runGatewayPhase(
   projectScopes: ProjectScope[],
   secrets: SecretsManager,
   installationOf: InstallationLookup,
+  consumerTokens: Map<ClientId, string>,
 ): { results: SyncResult[]; phaseErrors: SyncSummary["phaseErrors"] } {
   const results: SyncResult[] = [];
   const phaseErrors: SyncSummary["phaseErrors"] = [];
@@ -334,7 +368,7 @@ function runGatewayPhase(
     }
 
     try {
-      const token = consumerToken(config, adapter.id, installationOf(adapter.id)?.projectPath, secrets);
+      const token = consumerTokens.get(adapter.id) ?? consumerToken(config, adapter.id, installationOf(adapter.id)?.projectPath, secrets);
       const result = adapter.syncGateway(config, {
         managedEntries: managedEntries.filter(entry => {
           const name = entry.name.replace(/ \(mcpx\)$/, "");
@@ -393,15 +427,16 @@ export function syncAllClients(
     // Phase 2: Gateway entries
     const localToken = ensureGatewayToken(config, secrets);
     const gatewayUrl = getGatewayUrl(config);
+    const consumerTokens = new Map<ClientId, string>();
     for (const adapter of adapters) {
-      consumerToken(config, adapter.id, installationOf(adapter.id)?.projectPath, secrets);
+      consumerTokens.set(adapter.id, consumerToken(config, adapter.id, installationOf(adapter.id)?.projectPath, secrets));
     }
     saveConfig(config, opts.configPath);
     const managedEntries = buildManagedEntries(config, gatewayUrl, localToken);
 
     const gatewayResult = runGatewayPhase(
       adapters, config, managedEntries, managedIndex, managedIndexPath,
-      sourceEntriesToRemove, buildProjectScopes(config), secrets, installationOf,
+      sourceEntriesToRemove, buildProjectScopes(config), secrets, installationOf, consumerTokens,
     );
     const results = [...gatewayResult.results, ...notInstalled];
     allPhaseErrors.push(...(gatewayResult.phaseErrors ?? []));

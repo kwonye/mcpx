@@ -1,7 +1,8 @@
 import { Play, RotateCw, Square } from "lucide-react";
 import { Button, IconButton, StatusDot, Tooltip, type Tone } from "../components/ui";
 import { api } from "../lib/api";
-import { useMutation } from "../lib/query";
+import { invalidate, useMutation } from "../lib/query";
+import { MANAGEMENT_KEY } from "../hooks/useManagement";
 import { refreshStatus, useStatus } from "../hooks/useServers";
 
 /** Shared start/stop logic so the sidebar footer and the popover behave identically. */
@@ -18,7 +19,7 @@ export function useGatewayToggle() {
     } finally {
       // The daemon may have changed state even if the call failed (e.g. an
       // auto-start won the race); always reconcile with reality.
-      await refreshStatus();
+      await Promise.all([refreshStatus(), invalidate(MANAGEMENT_KEY)]);
     }
   });
   return {

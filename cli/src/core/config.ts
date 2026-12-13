@@ -12,10 +12,11 @@ export class ConfigLoadError extends Error {
   readonly backupPath?: string;
   readonly issues?: string[];
 
-  constructor(configPath: string, message: string, issues?: string[]) {
+  constructor(configPath: string, message: string, issues?: string[], backupPath?: string) {
     super(message);
     this.name = "ConfigLoadError";
     this.configPath = configPath;
+    this.backupPath = backupPath;
     this.issues = issues;
   }
 }
@@ -99,6 +100,7 @@ const managedPluginSchema = z.object({
   error: z.string().optional(),
   serverNames: z.array(z.string()).default([]),
   projectedClients: z.array(z.string()).default([]),
+  config: z.record(z.string(), z.unknown()).optional(),
   approvals: z.object({
     mcpServers: z.boolean().optional(),
     skills: z.boolean().optional(),
@@ -203,7 +205,7 @@ export function loadConfig(configPath = getConfigPath()): McpxConfig {
   try {
     const content = fs.readFileSync(configPath, "utf8");
     raw = JSON.parse(content);
-  } catch {
+  } catch (err) {
     // Corrupt JSON file — backup and throw
     const backupPath = `${configPath}.invalid-${Date.now()}`;
     try {
@@ -212,7 +214,7 @@ export function loadConfig(configPath = getConfigPath()): McpxConfig {
       // best-effort backup
     }
     const message = `Failed to parse config file at ${configPath}.`;
-    throw new ConfigLoadError(configPath, `${message} Backed up to ${backupPath}.`, ["Invalid JSON syntax."]);
+    throw new ConfigLoadError(configPath, `${message} Backed up to ${backupPath}.`, [`JSON parse error: ${(err as Error).message}`], backupPath);
   }
 
   const parsed = configSchema.safeParse(raw);
@@ -226,7 +228,7 @@ export function loadConfig(configPath = getConfigPath()): McpxConfig {
     }
     const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
     const message = `Config file at ${configPath} has validation errors.`;
-    throw new ConfigLoadError(configPath, `${message} Backed up to ${backupPath}.`, issues);
+    throw new ConfigLoadError(configPath, `${message} Backed up to ${backupPath}.`, issues, backupPath);
   }
 
   const clientEntries: Partial<Record<ClientId, McpxConfig["clients"][ClientId]>> = {};

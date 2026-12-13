@@ -71,7 +71,6 @@ describe("validation", () => {
   // here so that the count can only go down.
   const jsonCastAllowlist: Record<string, number> = {
     "cli/src/adapters/catalogue.ts": 1,
-    "cli/src/adapters/generic.ts": 1,
     "cli/src/core/oauth.ts": 1,
     "cli/src/core/plugin-cache.ts": 2,
     "cli/src/core/update.ts": 1,
@@ -173,7 +172,9 @@ describe("agent-facing docs", () => {
     const help = Bun.spawnSync(["bun", "src/cli.ts", "--help"], { cwd: path.join(repo, "cli"), env: { ...process.env, HOME: home, MCPX_NO_UPDATE: "1" } }).stdout.toString();
     fs.rmSync(home, { recursive: true, force: true });
     const names = new Set([...help.split("Commands:")[1]?.matchAll(/^  ([a-z][\w-]*)/gm) ?? []].map(([, name]) => name));
-    for (const [, name] of fs.readFileSync(path.join(repo, "cli/src/compat/index.ts"), "utf8").matchAll(/argv\[0\] === "([\w-]+)"/g)) names.add(name);
+    const compatSource = fs.readFileSync(path.join(repo, "cli/src/compat/index.ts"), "utf8");
+    for (const [, name] of compatSource.matchAll(/argv\[0\] === "([\w-]+)"/g)) names.add(name);
+    for (const [, quoted, bare] of compatSource.matchAll(/^\s*(?:"([\w-]+)"|([\w-]+)):\s*parse\w+Args,/gm)) names.add(quoted ?? bare);
     const missing: string[] = [];
     for (const doc of docs) {
       const text = fs.readFileSync(doc, "utf8");

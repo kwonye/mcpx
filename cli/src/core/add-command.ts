@@ -1,19 +1,22 @@
+import { parseCompatibilityArgs } from "../compat/index.js";
 import type { UpstreamServerSpec } from "../types.js";
 
 export function tokenizeCommandLine(command: string): string[] {
   const tokens: string[] = [];
   let current = "";
+  let hasToken = false;
   let quote: "'" | "\"" | null = null;
   let escaping = false;
 
   for (const char of command.trim()) {
     if (escaping) {
       current += char;
+      hasToken = true;
       escaping = false;
       continue;
     }
 
-    if (char === "\\") {
+    if (char === "\\" && quote !== "'") {
       escaping = true;
       continue;
     }
@@ -29,29 +32,33 @@ export function tokenizeCommandLine(command: string): string[] {
 
     if (char === "'" || char === "\"") {
       quote = char;
+      hasToken = true;
       continue;
     }
 
     if (/\s/.test(char)) {
-      if (current.length > 0) {
+      if (hasToken) {
         tokens.push(current);
         current = "";
+        hasToken = false;
       }
       continue;
     }
 
     current += char;
+    hasToken = true;
   }
 
   if (escaping) {
     current += "\\";
+    hasToken = true;
   }
 
   if (quote) {
     throw new Error("Unterminated quoted string.");
   }
 
-  if (current.length > 0) {
+  if (hasToken) {
     tokens.push(current);
   }
 
@@ -82,50 +89,67 @@ export function parseCliAddCommand(command: string): { name: string; spec: Upstr
   }
 
   const parts = tokenizeCommandLine(trimmed);
-  const force = parts.includes("--force");
-  const parseParts = parts.filter((part) => part !== "--force");
-  let parsed: { name: string; spec: UpstreamServerSpec };
+  const sepIndex = parts.indexOf("--");
+  const preSep = sepIndex === -1 ? parts : parts.slice(0, sepIndex);
+  const postSep = sepIndex === -1 ? [] : parts.slice(sepIndex);
+  const force = preSep.includes("--force");
+  const parseParts = [...preSep.filter((part) => part !== "--force"), ...postSep];
 
-  if (parseParts[0] === "claude" && parseParts[1] === "mcp" && parseParts[2] === "add") {
-    parsed = parseClaudeAdd(parseParts.slice(3));
-  } else if (parseParts[0] === "codex" && parseParts[1] === "mcp" && parseParts[2] === "add") {
-    parsed = parseCodexAdd(parseParts.slice(3));
-  } else if (parseParts[0] === "qwen" && parseParts[1] === "mcp" && parseParts[2] === "add") {
-    parsed = parseQwenAdd(parseParts.slice(3));
-  } else if (parseParts[0] === "code" && parseParts[1] === "--add-mcp") {
-    parsed = parseVSCodeAdd(parseParts[2]);
-  } else if (parseParts[0] === "openclaw" && parseParts[1] === "mcp" && parseParts[2] === "add") {
-    parsed = parseOpenClawAdd(parseParts.slice(3));
-  } else if (parseParts[0] === "hermes" && parseParts[1] === "mcp" && parseParts[2] === "add") {
-    parsed = parseHermesAdd(parseParts.slice(3));
-  } else if (parseParts[0] === "add") {
+  let parsed: { name: string; spec: UpstreamServerSpec };
+  if (parseParts[0] === "add") {
     parsed = parseStandardAdd(parseParts.slice(1));
   } else {
-    throw new Error(
-      'Unrecognized command. Supported forms: "add <name> <url|command>", "claude mcp add ...", "codex mcp add ...", "qwen mcp add ...", "code --add-mcp ...", "openclaw mcp add ...", "hermes mcp add ...".'
-    );
+    const compat = parseCompatibilityArgs(parseParts);
+    if (compat.client !== null) {
+      if (compat.error) {
+        throw new Error(compat.error);
+      }
+      parsed = parseStandardAdd(compat.normalizedArgs ?? []);
+    } else {
+      throw new Error(
+        'Unrecognized command. Supported forms: "add <name> <url|command>", "claude mcp add ...", "codex mcp add ...", "qwen mcp add ...", "gemini mcp add ...", "copilot mcp add ...", "amp mcp add ...", "droid mcp add ...", "code --add-mcp ...", "openclaw mcp add ...", "hermes mcp add ...".'
+      );
+    }
   }
   return force ? { ...parsed, force: true } : parsed;
+}
+
+function normalizeHeaderInput(value: string): string {
+  const eq = value.indexOf("=");
+  const colon = value.indexOf(":");
+  if (colon > 0 && (eq === -1 || colon < eq)) {
+    return `${value.slice(0, colon).trim()}=${value.slice(colon + 1).trim()}`;
+  }
+  return value;
 }
 
 function parseStandardAdd(args: string[]): { name: string; spec: UpstreamServerSpec } {
   const header: string[] = [];
   const env: string[] = [];
   let cwd: string | undefined;
+  let transport: "auto" | "http" | "stdio" = "auto";
   const values: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--transport") {
-      i++;
-    } else if (arg === "--header") {
-      header.push(args[++i]);
-    } else if (arg === "--env") {
+      if (i + 1 >= args.length) throw new Error("Missing value for --transport.");
+      const val = args[++i].toLowerCase();
+      if (val !== "auto" && val !== "http" && val !== "stdio") {
+        throw new Error(`Invalid transport "${val}". Use auto, http, or stdio.`);
+      }
+      transport = val;
+    } else if (arg === "--header" || arg === "-H") {
+      if (i + 1 >= args.length) throw new Error("Missing value for --header.");
+      header.push(normalizeHeaderInput(args[++i]));
+    } else if (arg === "--env" || arg === "-e") {
+      if (i + 1 >= args.length) throw new Error("Missing value for --env.");
       env.push(args[++i]);
     } else if (arg === "--cwd") {
+      if (i + 1 >= args.length) throw new Error("Missing value for --cwd.");
       cwd = args[++i];
     } else if (arg === "--force") {
-      // Skip.
+      // Already handled above before `--`.
     } else if (arg === "--") {
       values.push(...args.slice(i + 1));
       break;
@@ -134,169 +158,12 @@ function parseStandardAdd(args: string[]): { name: string; spec: UpstreamServerS
     }
   }
 
-  return buildServerSpec(values, { header, env, cwd });
-}
-
-function parseClaudeAdd(args: string[]): { name: string; spec: UpstreamServerSpec } {
-  const header: string[] = [];
-  const env: string[] = [];
-  let cwd: string | undefined;
-  const values: string[] = [];
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--header") {
-      header.push(args[++i]);
-    } else if (arg === "--env") {
-      env.push(args[++i]);
-    } else if (arg === "--cwd") {
-      cwd = args[++i];
-    } else if (arg === "--transport" || arg === "--scope") {
-      i++;
-    } else if (arg === "--") {
-      values.push(...args.slice(i + 1));
-      break;
-    } else {
-      values.push(arg);
-    }
-  }
-
-  return buildServerSpec(values, { header, env, cwd });
-}
-
-function parseCodexAdd(args: string[]): { name: string; spec: UpstreamServerSpec } {
-  const env: string[] = [];
-  const values: string[] = [];
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--env") {
-      env.push(args[++i]);
-    } else if (arg === "--") {
-      values.push(...args.slice(i + 1));
-      break;
-    } else {
-      values.push(arg);
-    }
-  }
-
-  return buildServerSpec(values, { header: [], env });
-}
-
-function parseQwenAdd(args: string[]): { name: string; spec: UpstreamServerSpec } {
-  const header: string[] = [];
-  const env: string[] = [];
-  let cwd: string | undefined;
-  const values: string[] = [];
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--header") {
-      header.push(args[++i]);
-    } else if (arg === "--env") {
-      env.push(args[++i]);
-    } else if (arg === "--cwd") {
-      cwd = args[++i];
-    } else if (arg === "--transport" || arg === "--scope" || arg === "--trust" || arg === "--include-tools" || arg === "--exclude-tools" || arg === "--timeout") {
-      i++;
-    } else {
-      values.push(arg);
-    }
-  }
-
-  return buildServerSpec(values, { header, env, cwd });
-}
-
-function parseVSCodeAdd(jsonPayload: string | undefined): { name: string; spec: UpstreamServerSpec } {
-  if (!jsonPayload) {
-    throw new Error("Missing JSON payload for --add-mcp");
-  }
-
-  const payload = JSON.parse(jsonPayload);
-  const name = payload.name;
-
-  if (!name) {
-    throw new Error("Missing 'name' in JSON payload");
-  }
-
-  if (payload.url) {
-    return {
-      name,
-      spec: {
-        transport: "http",
-        url: payload.url,
-        headers: payload.headers
-      }
-    };
-  }
-
-  if (payload.command) {
-    return {
-      name,
-      spec: {
-        transport: "stdio",
-        command: payload.command,
-        args: payload.args,
-        env: payload.env,
-        cwd: payload.cwd
-      }
-    };
-  }
-
-  throw new Error("JSON payload must include 'url' or 'command'");
-}
-
-function parseOpenClawAdd(args: string[]): { name: string; spec: UpstreamServerSpec } {
-  const header: string[] = [];
-  const env: string[] = [];
-  let cwd: string | undefined;
-  const values: string[] = [];
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--header") {
-      header.push(args[++i]);
-    } else if (arg === "--env") {
-      env.push(args[++i]);
-    } else if (arg === "--cwd" || arg === "--workingDirectory") {
-      cwd = args[++i];
-    } else if (arg === "--arg") {
-      values.push(args[++i]);
-    } else if (arg === "--transport" || arg === "--auth" || arg === "--scope") {
-      i++;
-    } else {
-      values.push(arg);
-    }
-  }
-
-  return buildServerSpec(values, { header, env, cwd });
-}
-
-function parseHermesAdd(args: string[]): { name: string; spec: UpstreamServerSpec } {
-  const env: string[] = [];
-  const values: string[] = [];
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--env") {
-      env.push(args[++i]);
-    } else if (arg === "--args") {
-      while (i + 1 < args.length && !args[i + 1].startsWith("--")) {
-        values.push(args[++i]);
-      }
-    } else if (arg === "--auth") {
-      i++;
-    } else {
-      values.push(arg);
-    }
-  }
-
-  return buildServerSpec(values, { header: [], env });
+  return buildServerSpec(values, { header, env, cwd, transport });
 }
 
 function buildServerSpec(
   values: string[],
-  options: { header: string[]; env: string[]; cwd?: string }
+  options: { header: string[]; env: string[]; cwd?: string; transport?: "auto" | "http" | "stdio" }
 ): { name: string; spec: UpstreamServerSpec } {
   if (values.length < 2) {
     throw new Error("Usage: add [--transport auto|http|stdio] <name> <url|command> [args...]");
@@ -305,7 +172,10 @@ function buildServerSpec(
   const name = values[0] ?? "";
   const target = values[1] ?? "";
   const trailing = values.slice(2);
-  const transport = isHttpUrl(target) && trailing.length === 0 ? "http" : "stdio";
+  const requestedTransport = options.transport ?? "auto";
+  const transport = requestedTransport === "auto"
+    ? (isHttpUrl(target) && trailing.length === 0 ? "http" : "stdio")
+    : requestedTransport;
 
   if (transport === "http") {
     if (values.length !== 2) {

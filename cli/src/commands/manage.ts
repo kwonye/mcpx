@@ -63,7 +63,28 @@ export function registerManage(program: Command, { cliPath }: CommandContext): v
 }
 
 /** Top-level commands whose writes are serialized through a control-service lease. */
-const MANAGED_ROOTS = new Set(["add", "remove", "enable", "disable", "sync", "skill", "plugin", "project", "secret", "auth", "share"]);
+const ALWAYS_LEASED = new Set(["add", "remove", "enable", "disable", "sync"]);
+const SUBCOMMAND_LEASED: Record<string, Set<string>> = {
+  mcp: new Set(["add", "remove", "enable", "disable"]),
+  skill: new Set(["add", "rm", "customize", "install", "pin", "unpin", "update", "rollback"]),
+  plugin: new Set(["install", "approve", "pin", "unpin", "rollback", "prepare", "update", "uninstall", "enable", "disable"]),
+  project: new Set(["init", "add", "rm", "remove", "enable", "disable"]),
+  secret: new Set(["set", "rm", "remove", "backend"]),
+  auth: new Set(["set", "rm", "remove", "login", "logout"]),
+  share: new Set(["import"])
+};
+
+function requiresCommandLease(argv: string[]): boolean {
+  const root = argv[2];
+  const sub = argv[3];
+  const nested = argv[4];
+  if (!root || argv.includes("--help") || argv.includes("-h") || argv.includes("--dry-run")) return false;
+  if (ALWAYS_LEASED.has(root)) return true;
+  if (root === "plugin" && sub === "marketplace") {
+    return ["add", "update", "remove"].includes(nested);
+  }
+  return Boolean(sub && SUBCOMMAND_LEASED[root]?.has(sub));
+}
 
 /**
  * Acquire a write lease from the control service for mutating commands, so CLI
@@ -71,7 +92,7 @@ const MANAGED_ROOTS = new Set(["add", "remove", "enable", "disable", "sync", "sk
  * Returns the lease id, or undefined when no lease applies.
  */
 export async function acquireCommandLease(argv: string[], cliPath: string): Promise<string | undefined> {
-  if (!MANAGED_ROOTS.has(argv[2]) || argv.includes("--help") || argv.includes("--dry-run")) return undefined;
+  if (!requiresCommandLease(argv)) return undefined;
   if (process.env.MCPX_CONTROL_CHILD === "1" || process.env.MCPX_SKIP_DAEMON_AUTOSTART === "1") return undefined;
   await ensureControlService(cliPath);
   const lease = await controlRequest<string>("lease.acquire", [process.pid, argv[2]]);
@@ -82,5 +103,9 @@ export async function acquireCommandLease(argv: string[], cliPath: string): Prom
 export async function releaseCommandLease(lease: string | undefined, succeeded: boolean): Promise<void> {
   if (!lease) return;
   delete process.env.MCPX_CONTROL_CHILD;
-  await controlRequest("lease.release", [lease, succeeded]);
+  try {
+    await controlRequest("lease.release", [lease, succeeded]);
+  } catch {
+    // Best-effort lease release on exit.
+  }
 }

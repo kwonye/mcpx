@@ -105,13 +105,18 @@ export function removeAuthReference(spec: UpstreamServerSpec, target: AuthTarget
       throw new Error(`Cannot remove header auth from ${spec.transport} upstream.`);
     }
 
-    if (!spec.headers || !(target.key in spec.headers)) {
+    if (!spec.headers) {
       return null;
     }
 
-    const previous = spec.headers[target.key] ?? null;
+    const matchedKey = Object.keys(spec.headers).find((key) => key.toLowerCase() === target.key.toLowerCase());
+    if (!matchedKey) {
+      return null;
+    }
+
+    const previous = spec.headers[matchedKey] ?? null;
     const next = { ...spec.headers };
-    delete next[target.key];
+    delete next[matchedKey];
     spec.headers = Object.keys(next).length > 0 ? next : undefined;
     return previous;
   }

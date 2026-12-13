@@ -7,8 +7,8 @@ import { registerIpcHandlers } from "./ipc-handlers";
 import { hidePopover, showPopover } from "./popover";
 import { loadDesktopSettings } from "./settings-store";
 import { applyStartOnLoginSetting, wasOpenedAtLogin } from "./login-item";
-import { setAutoUpdateEnabled, setBeforeQuitAndInstall } from "./update-manager";
-import { startErrorNotifier } from "./error-notifier";
+import { disposeUpdateManager, setAutoUpdateEnabled, setBeforeQuitAndInstall } from "./update-manager";
+import { disposeErrorNotifier, startErrorNotifier } from "./error-notifier";
 import { getDesktopProductName, isDevDesktopApp } from "./app-flavor";
 import { DESKTOP_BUILD_FLAVOR } from "../shared/build-constants";
 import * as buildConstants from "../shared/build-constants";
@@ -185,12 +185,14 @@ async function startMainProcessImpl(): Promise<void> {
     app.setAppUserModelId(windowsAppUserModelId());
   }
 
-  const loginShellPath = await resolveLoginShellPath();
+  const loginShellPathPromise = resolveLoginShellPath();
+
+  await app.whenReady();
+
+  const loginShellPath = await loginShellPathPromise;
   if (loginShellPath) {
     process.env.PATH = loginShellPath;
   }
-
-  await app.whenReady();
 
   if (readOptional(() => telemetry.getTelemetryStatus)?.()?.usageActive) {
     readOptional(() => telemetry.captureTelemetryEvent)?.({
@@ -227,6 +229,10 @@ async function startMainProcessImpl(): Promise<void> {
 
   // Surface upstream call-time / re-auth errors as native notifications.
   startErrorNotifier();
+  app.once?.("before-quit", () => {
+    disposeErrorNotifier();
+    disposeUpdateManager();
+  });
 
   setStartDaemonHandler(() => {
     void startGateway();

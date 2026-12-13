@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { getMarketplaceUpdateLockPath, getMarketplaceUpdateStatePath, ensureParentDir } from "./paths.js";
 import { refreshAutoUpdateMarketplaces } from "./marketplace.js";
 
@@ -28,20 +27,25 @@ function due(now = Date.now()): boolean {
   return !last || !Number.isFinite(Date.parse(last)) || now - Date.parse(last) >= MARKETPLACE_UPDATE_INTERVAL_MS;
 }
 
-function acquireLock(): boolean {
+const MAX_LOCK_RETRIES = 5;
+
+function acquireLock(depth = 0): boolean {
   const target = getMarketplaceUpdateLockPath();
   ensureParentDir(target);
   try {
     fs.writeFileSync(target, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
     return true;
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST" || depth >= MAX_LOCK_RETRIES) {
+      return false;
+    }
     try {
       if (Date.now() - fs.statSync(target).mtimeMs > LOCK_STALE_MS) {
         fs.unlinkSync(target);
-        return acquireLock();
+        return acquireLock(depth + 1);
       }
     } catch {
-      return acquireLock();
+      return acquireLock(depth + 1);
     }
     return false;
   }
@@ -67,7 +71,7 @@ export async function runMarketplaceAutoUpdate(options?: { force?: boolean }): P
 export function startMarketplaceAutoUpdater(): () => void {
   if (process.env.MCPX_NO_UPDATE === "1") return () => {};
   let stopped = false;
-  const run = () => { if (!stopped) void import("./control.js").then(({ coordinate }) => coordinate(() => runMarketplaceAutoUpdate())).catch(() => undefined); };
+  const run = () => { if (!stopped) void runMarketplaceAutoUpdate().catch(() => undefined); };
   const initial = setTimeout(run, INITIAL_DELAY_MS);
   initial.unref?.();
   const interval = setInterval(run, MARKETPLACE_UPDATE_INTERVAL_MS);

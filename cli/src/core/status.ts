@@ -68,8 +68,13 @@ function deriveClientStatus(managed: boolean, configured?: ClientStatus): Client
   return managed ? "SYNCED" : "SKIPPED";
 }
 
-function buildClientMappings(config: McpxConfig, managedIndex: ManagedIndex, serverName: string): StatusClientMapping[] {
-  return installationAdapters(config).map(({ adapter }) => {
+function buildClientMappings(
+  config: McpxConfig,
+  managedIndex: ManagedIndex,
+  serverName: string,
+  installations: ReturnType<typeof installationAdapters>
+): StatusClientMapping[] {
+  return installations.map(({ adapter }) => {
     const clientId = adapter.id;
     const configState = config.clients[clientId];
     const managedClient = managedIndex.managed[clientId];
@@ -133,6 +138,7 @@ export async function buildStatusReport(
   }
 
   const projectEntries = Object.values(config.projects ?? {});
+  const installations = installationAdapters(config);
   let totalGlobalTokens = 0;
   const totalProjectTokens: Record<string, number> = {};
 
@@ -160,15 +166,18 @@ export async function buildStatusReport(
       target: describeServerTarget(spec),
       spec,
       authBindings: buildAuthBindings(spec),
-      clients: buildClientMappings(config, managedIndex, name),
+      clients: buildClientMappings(config, managedIndex, name, installations),
       tokenCount,
       health
     };
 
     if (serverEntry.enabled && tokenCount) {
-      totalGlobalTokens += tokenCount.total;
+      if (!spec.scope) {
+        totalGlobalTokens += tokenCount.total;
+      }
       // For each registered project, accumulate tokens for servers effectively enabled there.
       for (const projectEntry of projectEntries) {
+        if (spec.scope && spec.scope !== projectEntry.path) continue;
         if (!(projectEntry.disabledServers ?? []).includes(name)) {
           totalProjectTokens[projectEntry.path] = (totalProjectTokens[projectEntry.path] ?? 0) + tokenCount.total;
         }

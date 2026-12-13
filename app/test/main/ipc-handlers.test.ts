@@ -389,8 +389,9 @@ describe("management service routing", () => {
     const spec = { transport: "http", url: "https://mcp.linear.app/mcp" };
     await invoke(IPC.ADD_SERVER, { name: "linear", spec, secrets: { a: "b" }, force: true });
     expect(core.ensureControlService).toHaveBeenCalledWith("/cli/daemon.js");
-    expect(core.controlRequest).toHaveBeenCalledWith("server.add", ["linear", spec, { a: "b" }]);
+    expect(core.controlRequest).toHaveBeenCalledWith("server.add", ["linear", spec, { a: "b" }, true]);
     expect(core.addServer).not.toHaveBeenCalled();
+    expect(core.markTelemetryMilestone).toHaveBeenCalledWith("first_server_added");
     expect(authEvents.queuePendingAuth).toHaveBeenCalledWith(expect.objectContaining({ serverName: "linear", oauthSupport: "supported" }));
 
     await invoke(IPC.PLUGIN_UNINSTALL, "p", true);
@@ -402,14 +403,15 @@ describe("management service routing", () => {
     expect(authEvents.dismissPendingAuth).toHaveBeenCalledWith("github");
   });
 
-  it("keeps reads in-process and wraps browser sign-in in a writer lease", async () => {
-    core.controlRequest.mockImplementation(async (method: string) => (method === "lease.acquire" ? "lease-1" : {}));
+  it("keeps reads and browser sign-in in-process without holding a blocking lease, and routes secret backend changes", async () => {
+    core.controlRequest.mockResolvedValue({ backend: "keychain", changed: true, migrated: [], preserved: [] });
     await load({ controlService: true });
     await invoke(IPC.LIST_SKILLS);
     expect(core.listSkills).toHaveBeenCalled();
     await invoke(IPC.START_OAUTH, "github");
-    expect(core.controlRequest).toHaveBeenCalledWith("lease.acquire", [process.pid, "OAuth login"]);
-    expect(core.controlRequest).toHaveBeenCalledWith("lease.release", ["lease-1", true]);
+    expect(core.controlRequest).not.toHaveBeenCalledWith("lease.acquire", expect.anything());
+    await invoke(IPC.SET_SECRET_BACKEND, "keychain");
+    expect(core.controlRequest).toHaveBeenCalledWith("secrets.backend", ["keychain"]);
     core.controlRequest.mockReset();
   });
 

@@ -100,7 +100,7 @@ function createDashboard(): BrowserWindow {
 }
 
 /** Opens (or focuses) the dashboard and asks the renderer to show `route`. */
-export function navigateDashboard(route: DashboardRoute): void {
+export function navigateDashboard(route: DashboardRoute | `servers:auth:${string}`): void {
   const window = openDashboard();
   const send = () => {
     if (!window.isDestroyed()) {

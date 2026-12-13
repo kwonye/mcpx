@@ -27,7 +27,7 @@ describe("parseCompatibilityArgs", () => {
   it("detects codex mcp add", () => {
     const result = parseCompatibilityArgs(["codex", "mcp", "add", "my-server", "--", "npx", "-y", "my-mcp"]);
     expect(result.client).toBe("codex");
-    expect(result.normalizedArgs).toEqual(["my-server", "npx", "-y", "my-mcp"]);
+    expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
   });
 
   it("detects vscode --add-mcp", () => {
@@ -40,7 +40,33 @@ describe("parseCompatibilityArgs", () => {
   it("detects qwen mcp add", () => {
     const result = parseCompatibilityArgs(["qwen", "mcp", "add", "my-server", "npx", "-y", "my-mcp"]);
     expect(result.client).toBe("qwen");
-    expect(result.normalizedArgs).toEqual(["my-server", "npx", "-y", "my-mcp"]);
+    expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
+  });
+
+  it("detects openclaw, hermes, gemini, copilot, amp, and droid mcp add", () => {
+    const oc = parseCompatibilityArgs(["openclaw", "mcp", "set", "supabase", "https://mcp.supabase.com/mcp"]);
+    expect(oc.client).toBe("openclaw");
+    expect(oc.normalizedArgs).toEqual(["supabase", "https://mcp.supabase.com/mcp"]);
+
+    const hermes = parseCompatibilityArgs(["hermes", "mcp", "add", "srv", "--command", "npx", "--args", "-y", "my-mcp"]);
+    expect(hermes.client).toBe("hermes");
+    expect(hermes.normalizedArgs).toEqual(["srv", "--", "npx", "-y", "my-mcp"]);
+
+    const gem = parseCompatibilityArgs(["gemini", "mcp", "add", "srv", "https://example.com/mcp", "--transport", "http"]);
+    expect(gem.client).toBe("gemini");
+    expect(gem.normalizedArgs).toEqual(["srv", "https://example.com/mcp", "--transport", "http"]);
+
+    const cop = parseCompatibilityArgs(["copilot", "mcp", "add", "srv", "https://example.com/mcp"]);
+    expect(cop.client).toBe("copilot");
+    expect(cop.normalizedArgs).toEqual(["srv", "https://example.com/mcp"]);
+
+    const amp = parseCompatibilityArgs(["amp", "mcp", "add", "srv", "https://example.com/mcp"]);
+    expect(amp.client).toBe("amp");
+    expect(amp.normalizedArgs).toEqual(["srv", "https://example.com/mcp"]);
+
+    const droid = parseCompatibilityArgs(["droid", "mcp", "add", "srv", "--", "npx", "-y", "my-mcp"]);
+    expect(droid.client).toBe("droid");
+    expect(droid.normalizedArgs).toEqual(["srv", "--", "npx", "-y", "my-mcp"]);
   });
 
   it("rejects unsupported cursor-agent", () => {
@@ -133,7 +159,7 @@ describe("parseClaudeArgs", () => {
     it("parses basic stdio add", () => {
       const result = parseClaudeArgs(["my-server", "--", "npx", "-y", "my-mcp"]);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx", "-y", "my-mcp"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
     });
 
     it("parses stdio add with env vars", () => {
@@ -149,11 +175,12 @@ describe("parseClaudeArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
+        "--env",
+        "API_KEY=secret123",
+        "--",
         "npx",
         "-y",
-        "my-mcp",
-        "--env",
-        "API_KEY=secret123"
+        "my-mcp"
       ]);
     });
 
@@ -172,13 +199,14 @@ describe("parseClaudeArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
-        "npx",
-        "-y",
-        "my-mcp",
         "--env",
         "API_KEY=secret123",
         "--env",
-        "DEBUG=true"
+        "DEBUG=true",
+        "--",
+        "npx",
+        "-y",
+        "my-mcp"
       ]);
     });
 
@@ -195,11 +223,12 @@ describe("parseClaudeArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
+        "--env",
+        "API_KEY=secret123",
+        "--",
         "npx",
         "-y",
-        "my-mcp",
-        "--env",
-        "API_KEY=secret123"
+        "my-mcp"
       ]);
     });
 
@@ -216,18 +245,19 @@ describe("parseClaudeArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
+        "--env",
+        "API_KEY=secret123",
+        "--",
         "npx",
         "-y",
-        "my-mcp",
-        "--env",
-        "API_KEY=secret123"
+        "my-mcp"
       ]);
     });
 
     it("parses stdio add with command args", () => {
       const result = parseClaudeArgs(["my-server", "--", "node", "server.js", "--port", "3000"]);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "node", "server.js", "--port", "3000"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "node", "server.js", "--port", "3000"]);
     });
   });
 
@@ -287,7 +317,7 @@ describe("parseCodexArgs", () => {
     it("parses basic stdio add", () => {
       const result = parseCodexArgs(["my-server", "--", "npx", "-y", "my-mcp"]);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx", "-y", "my-mcp"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
     });
 
     it("parses stdio add with env vars", () => {
@@ -303,11 +333,12 @@ describe("parseCodexArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
+        "--env",
+        "API_KEY=secret123",
+        "--",
         "npx",
         "-y",
-        "my-mcp",
-        "--env",
-        "API_KEY=secret123"
+        "my-mcp"
       ]);
     });
 
@@ -326,13 +357,14 @@ describe("parseCodexArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
-        "npx",
-        "-y",
-        "my-mcp",
         "--env",
         "API_KEY=secret123",
         "--env",
-        "DEBUG=true"
+        "DEBUG=true",
+        "--",
+        "npx",
+        "-y",
+        "my-mcp"
       ]);
     });
 
@@ -349,18 +381,19 @@ describe("parseCodexArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
+        "--env",
+        "API_KEY=secret123",
+        "--",
         "npx",
         "-y",
-        "my-mcp",
-        "--env",
-        "API_KEY=secret123"
+        "my-mcp"
       ]);
     });
 
     it("parses stdio add with command args", () => {
       const result = parseCodexArgs(["my-server", "--", "node", "server.js", "--port", "3000"]);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "node", "server.js", "--port", "3000"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "node", "server.js", "--port", "3000"]);
     });
   });
 
@@ -441,7 +474,7 @@ describe("parseVSCodeArgs", () => {
       const json = JSON.stringify({ name: "my-server", command: "npx", args: ["-y", "my-mcp"] });
       const result = parseVSCodeArgs(json);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx", "-y", "my-mcp"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
     });
 
     it("parses stdio config with env", () => {
@@ -458,13 +491,14 @@ describe("parseVSCodeArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
-        "npx",
-        "-y",
-        "my-mcp",
         "--env",
         "API_KEY=secret123",
         "--env",
-        "DEBUG=true"
+        "DEBUG=true",
+        "--",
+        "npx",
+        "-y",
+        "my-mcp"
       ]);
     });
 
@@ -472,14 +506,14 @@ describe("parseVSCodeArgs", () => {
       const json = JSON.stringify({ name: "my-server", command: "npx" });
       const result = parseVSCodeArgs(json);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx"]);
     });
 
     it("parses stdio config with explicit type", () => {
       const json = JSON.stringify({ name: "my-server", type: "stdio", command: "npx" });
       const result = parseVSCodeArgs(json);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx"]);
     });
   });
 
@@ -663,7 +697,7 @@ describe("parseQwenArgs", () => {
     it("parses basic stdio add", () => {
       const result = parseQwenArgs(["my-server", "npx", "-y", "my-mcp"]);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx", "-y", "my-mcp"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
     });
 
     it("parses stdio add with env vars", () => {
@@ -680,20 +714,21 @@ describe("parseQwenArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
-        "python",
-        "-m",
-        "my_mcp_server",
         "--env",
         "DATABASE_URL=postgres://localhost/db",
         "--env",
-        "API_KEY=secret123"
+        "API_KEY=secret123",
+        "--",
+        "python",
+        "-m",
+        "my_mcp_server"
       ]);
     });
 
     it("parses stdio add with separator", () => {
       const result = parseQwenArgs(["my-server", "npx", "--", "-y", "my-mcp"]);
       expect(result.error).toBeUndefined();
-      expect(result.normalizedArgs).toEqual(["my-server", "npx", "--", "-y", "my-mcp"]);
+      expect(result.normalizedArgs).toEqual(["my-server", "--", "npx", "-y", "my-mcp"]);
     });
 
     it("parses stdio add with env and separator", () => {
@@ -711,14 +746,14 @@ describe("parseQwenArgs", () => {
       expect(result.error).toBeUndefined();
       expect(result.normalizedArgs).toEqual([
         "my-server",
+        "--env",
+        "TOKEN=abc",
+        "--",
         "python",
         "-m",
         "server",
-        "--",
         "--port",
-        "8080",
-        "--env",
-        "TOKEN=abc"
+        "8080"
       ]);
     });
 

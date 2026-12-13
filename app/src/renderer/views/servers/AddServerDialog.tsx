@@ -62,8 +62,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
   const parseRequest = useRef(0);
   const parsedSource = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
+  function resetDialog() {
     parsedSource.current = null;
     setStep("source");
     setSource("");
@@ -79,6 +78,11 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     setSaved(null);
     setSignedIn(false);
     setOauthSupport(undefined);
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    resetDialog();
     return () => { parseRequest.current += 1; };
   }, [open]);
 
@@ -118,7 +122,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
       const rows = rowsFromRecord(parsed.spec.transport === "http" ? parsed.spec.headers : parsed.spec.env);
       parsedSource.current = source;
       setDetected(parsed.kind);
-      setName(uniqueName(parsed.name, existingNames));
+      setName(parsed.force ? parsed.name : uniqueName(parsed.name, existingNames));
       setForce(Boolean(parsed.force));
       setDraft(draftFromSpec(parsed.spec, rows));
       setFieldErrors({});
@@ -205,7 +209,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
     </>
   ) : step === "done" ? (
     <>
-      <Button variant="ghost" onClick={() => { parsedSource.current = null; setStep("source"); setSource(""); setSaved(null); setSignedIn(false); }}>Add another</Button>
+      <Button variant="ghost" onClick={resetDialog}>Add another</Button>
       <Button variant="primary" onClick={close} data-autofocus>Done</Button>
     </>
   ) : undefined;
@@ -237,7 +241,7 @@ export function AddServerDialog({ open, onClose, existingNames, onAdded }: AddSe
                 </li>
               ))}
             </ul>
-            <p className="add-server__formats">Also understands <code>codex mcp add</code>, <code>code --add-mcp</code> and <code>mcpx add</code>.</p>
+            <p className="add-server__formats">Also understands <code>codex</code>, <code>gemini</code>, <code>copilot</code>, <code>amp</code>, <code>droid</code>, <code>code --add-mcp</code> and <code>mcpx add</code>.</p>
           </div>
           <div className="add-server__manual">
             <span>Or set it up by hand:</span>

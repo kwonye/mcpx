@@ -52,6 +52,15 @@ export function SignInPanel({ serverName, transport, oauthSupport: initialSuppor
   const running = phase !== "idle";
 
   useEffect(() => {
+    setSupport(initialSupport);
+    setShowToken(transport !== "http");
+    setHeaderName(transport === "http" ? "Authorization" : "");
+    setToken("");
+    setTokenError(null);
+    setOauthError(null);
+  }, [serverName, transport, initialSupport]);
+
+  useEffect(() => {
     if (transport !== "http" || support !== undefined) return;
     let cancelled = false;
     setChecking(true);
@@ -76,7 +85,10 @@ export function SignInPanel({ serverName, transport, oauthSupport: initialSuppor
       return;
     }
     if (event.phase in PHASE_LABEL) setPhase(event.phase as Phase);
-    if (event.phase === "awaiting-browser") setExpiresAt(event.expiresAt ?? null);
+    if (event.phase === "awaiting-browser") {
+      setNow(Date.now());
+      setExpiresAt(event.expiresAt ?? null);
+    }
   }), [serverName]);
 
   useEffect(() => {

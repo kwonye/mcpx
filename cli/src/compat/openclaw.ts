@@ -6,10 +6,10 @@ export function parseOpenClawArgs(args: string[]): { name: string; spec: Record<
   let name: string | undefined;
   let url: string | undefined;
   let command: string | undefined;
-  let transport: string | undefined;
   const headers: string[] = [];
   const envVars: string[] = [];
   const commandArgs: string[] = [];
+  const positionals: string[] = [];
   let cwd: string | undefined;
   let hasAuthOAuth = false;
   let hasInclude = false;
@@ -20,49 +20,52 @@ export function parseOpenClawArgs(args: string[]): { name: string; spec: Record<
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
 
-    if (!name && !arg.startsWith("--")) {
-      name = arg;
-      continue;
+    if (arg === "--") {
+      positionals.push(...args.slice(i + 1));
+      break;
     }
 
     if (arg === "--url") {
+      if (i + 1 >= args.length) return { error: "Missing value for --url." };
       url = args[++i];
     } else if (arg === "--command") {
+      if (i + 1 >= args.length) return { error: "Missing value for --command." };
       command = args[++i];
     } else if (arg === "--transport") {
-      transport = args[++i];
-    } else if (arg === "--header") {
-      const val = args[++i];
-      if (val && !val.startsWith("--")) {
-        headers.push(val);
-      }
+      if (i + 1 < args.length) i++;
+    } else if (arg === "--header" || arg === "-H") {
+      if (i + 1 >= args.length) return { error: "Missing value for --header." };
+      headers.push(args[++i]);
     } else if (arg === "--arg") {
-      const val = args[++i];
-      if (val && !val.startsWith("--")) {
-        commandArgs.push(val);
-      }
-    } else if (arg === "--env") {
-      const val = args[++i];
-      if (val && !val.startsWith("--")) {
-        envVars.push(val);
-      }
+      if (i + 1 >= args.length) return { error: "Missing value for --arg." };
+      commandArgs.push(args[++i]);
+    } else if (arg === "--env" || arg === "-e") {
+      if (i + 1 >= args.length) return { error: "Missing value for --env." };
+      envVars.push(args[++i]);
     } else if (arg === "--cwd") {
+      if (i + 1 >= args.length) return { error: "Missing value for --cwd." };
       cwd = args[++i];
     } else if (arg === "--auth") {
-      const val = args[++i];
-      if (val === "oauth") {
+      if (i + 1 < args.length && args[++i] === "oauth") {
         hasAuthOAuth = true;
       }
     } else if (arg.startsWith("--include")) {
       hasInclude = true;
+      if (!arg.includes("=") && i + 1 < args.length && !args[i + 1].startsWith("--")) i++;
     } else if (arg.startsWith("--exclude")) {
       hasExclude = true;
+      if (!arg.includes("=") && i + 1 < args.length && !args[i + 1].startsWith("--")) i++;
     } else if (arg === "--timeout") {
       hasTimeout = true;
-      i++;
+      if (i + 1 < args.length) i++;
     } else if (arg === "--connect-timeout") {
       hasConnectTimeout = true;
-      i++;
+      if (i + 1 < args.length) i++;
+    } else if (!arg.startsWith("-")) {
+      if (!name) name = arg;
+      else positionals.push(arg);
+    } else if (command) {
+      commandArgs.push(arg);
     }
   }
 
@@ -90,6 +93,15 @@ export function parseOpenClawArgs(args: string[]): { name: string; spec: Record<
     return { error: "--connect-timeout is not supported. Configure timeouts in the server config after adding." };
   }
 
+  if (!url && !command && positionals.length > 0) {
+    if (positionals.length === 1 && /^https?:\/\//i.test(positionals[0])) {
+      url = positionals[0];
+    } else {
+      command = positionals[0];
+      commandArgs.push(...positionals.slice(1));
+    }
+  }
+
   if (url) {
     const spec: Record<string, unknown> = {
       transport: "http",
@@ -99,10 +111,11 @@ export function parseOpenClawArgs(args: string[]): { name: string; spec: Record<
       const headerObj: Record<string, string> = {};
       for (const h of headers) {
         const colonIndex = h.indexOf(":");
-        if (colonIndex > 0) {
-          const key = h.slice(0, colonIndex).trim();
-          const value = h.slice(colonIndex + 1).trim();
-          headerObj[key] = value;
+        if (colonIndex > 0 && !h.includes("=")) {
+          headerObj[h.slice(0, colonIndex).trim()] = h.slice(colonIndex + 1).trim();
+        } else {
+          const eqIndex = h.indexOf("=");
+          if (eqIndex > 0) headerObj[h.slice(0, eqIndex).trim()] = h.slice(eqIndex + 1);
         }
       }
       spec.headers = headerObj;
@@ -134,5 +147,5 @@ export function parseOpenClawArgs(args: string[]): { name: string; spec: Record<
     return { name, spec };
   }
 
-  return { error: "Server name is required." };
+  return { error: "Either --url or --command is required." };
 }

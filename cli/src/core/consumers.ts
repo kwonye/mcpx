@@ -12,10 +12,22 @@ export function consumerToken(config: McpxConfig, id: string, projectPath?: stri
   return token;
 }
 export function resolveConsumer(config: McpxConfig, token: string, secrets = new SecretsManager()): { id: string; projectPath?: string } | null {
-  for (const [id, consumer] of Object.entries(config.consumers ?? {})) {
-    let expected: string;
-    try { expected = secrets.resolveMaybeSecret(consumer.tokenRef); } catch { continue; }
-    const a = Buffer.from(token), b = Buffer.from(expected);
+  const entries = Object.entries(config.consumers ?? {});
+  if (entries.length === 0 || !token) return null;
+  const allSecrets = secrets.getAllSecrets();
+  const a = Buffer.from(token);
+  for (const [id, consumer] of entries) {
+    const ref = consumer.tokenRef;
+    let expected: string | undefined;
+    if (ref.startsWith("secret://")) {
+      const name = ref.slice("secret://".length);
+      const envOverride = process.env[`MCPX_SECRET_${name}`];
+      expected = (envOverride && envOverride.length > 0 ? envOverride : undefined) ?? allSecrets[name];
+    } else {
+      expected = ref;
+    }
+    if (!expected) continue;
+    const b = Buffer.from(expected);
     if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { id, projectPath: consumer.projectPath };
   }
   return null;

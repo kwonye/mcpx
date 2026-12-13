@@ -202,6 +202,7 @@ export interface HarnessDescriptor {
   projectSkills?: string;
   skillLayout?: "dir";
   pluginComponents?: PluginComponent[];
+  stdioBridge?: boolean;
 }
 export interface ClientAdapter {
   descriptor?: HarnessDescriptor;
@@ -214,7 +215,7 @@ export interface ClientAdapter {
   supportsHttp(): boolean;
   scanForImports(config: McpxConfig, managedIndex: ManagedIndex): ClientImportScanResult;
   syncGateway(config: McpxConfig, options: SyncClientOptions): SyncResult;
-  skillDirectory?(): string;
+  skillDirectory?(): string | undefined;
   additionalSkillDirectories?(): string[];
   syncSkills?(skills: Skill[]): void;
   syncPlugins?(plugins: PluginSyncInput[]): PluginSyncResult;

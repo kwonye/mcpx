@@ -93,15 +93,17 @@ export function Popover() {
                 </ul>
               </section>
             )}
-            <section className="popover__section" aria-labelledby="popover-servers">
-              <h2 id="popover-servers" className="popover__heading">
-                Servers
-                {total > 0 && <span className="popover__heading-meta">{formatTokens(total)} tokens</span>}
-              </h2>
-              <ul className="popover__list">
-                {rest.map((server) => <ServerSwitchRow key={server.name} server={server} />)}
-              </ul>
-            </section>
+            {rest.length > 0 && (
+              <section className="popover__section" aria-labelledby="popover-servers">
+                <h2 id="popover-servers" className="popover__heading">
+                  Servers
+                  {total > 0 && <span className="popover__heading-meta">{formatTokens(total)} tokens</span>}
+                </h2>
+                <ul className="popover__list">
+                  {rest.map((server) => <ServerSwitchRow key={server.name} server={server} />)}
+                </ul>
+              </section>
+            )}
           </>
         )}
       </div>

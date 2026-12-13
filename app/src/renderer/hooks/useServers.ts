@@ -3,7 +3,7 @@ import type { StatusReport, StatusServerEntry } from "@mcpx/core";
 import type { PendingAuthEntry, TokenCount, TokenCountsReport } from "../../shared/ipc-contract";
 import { api } from "../lib/api";
 import { deriveServerState, SERVER_STATE_ORDER, type ServerState } from "../lib/domain";
-import { invalidate, useQuery } from "../lib/query";
+import { getQueryData, invalidate, useQuery } from "../lib/query";
 import { usePendingAuth } from "./usePendingAuth";
 
 export const STATUS_KEY = "status";
@@ -18,9 +18,11 @@ export function useTokenCounts(enabled: boolean) {
   return useQuery<TokenCountsReport>(TOKENS_KEY, () => api().status.tokenCounts(), { enabled });
 }
 
-/** Refresh status now and context cost in the background. */
+/** Refresh status now and context cost in the background when gateway is running. */
 export function refreshStatus(): Promise<unknown> {
-  void invalidate(TOKENS_KEY);
+  if (getQueryData<StatusReport>(STATUS_KEY)?.daemon.running) {
+    void invalidate(TOKENS_KEY);
+  }
   return invalidate(STATUS_KEY);
 }
 

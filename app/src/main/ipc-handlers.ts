@@ -231,7 +231,13 @@ function handle<C extends InvokeChannel>(channel: C, fn: Handler<C>, operation?:
  */
 type ControlRoute = { method: string; args?: (args: unknown[]) => unknown[] };
 const CONTROL_ROUTES: Partial<Record<InvokeChannel, ControlRoute>> = {
-  [IPC.ADD_SERVER]: { method: "server.add", args: ([request]) => { const { name, spec, secrets } = request as { name: string; spec: unknown; secrets?: Record<string, string> }; return [name, spec, secrets]; } },
+  [IPC.ADD_SERVER]: {
+    method: "server.add",
+    args: ([request]) => {
+      const { name, spec, secrets, force } = request as { name: string; spec: unknown; secrets?: Record<string, string>; force?: boolean };
+      return force !== undefined ? [name, spec, secrets, force] : [name, spec, secrets];
+    }
+  },
   [IPC.UPDATE_SERVER]: { method: "server.update" },
   [IPC.REMOVE_SERVER]: { method: "server.remove" },
   [IPC.SET_SERVER_ENABLED]: { method: "server.enabled" },
@@ -240,6 +246,7 @@ const CONTROL_ROUTES: Partial<Record<InvokeChannel, ControlRoute>> = {
   [IPC.PROJECT_INIT]: { method: "project.add" },
   [IPC.PROJECT_REMOVE]: { method: "project.remove" },
   [IPC.SYNC_ALL]: { method: "sync" },
+  [IPC.SET_SECRET_BACKEND]: { method: "secrets.backend" },
   [IPC.SAVE_SKILL]: { method: "skill.save" },
   [IPC.DELETE_SKILL]: { method: "skill.delete" },
   [IPC.INSTALL_SKILL]: { method: "skill.install" },
@@ -267,40 +274,53 @@ const CONTROL_ROUTES: Partial<Record<InvokeChannel, ControlRoute>> = {
   [IPC.SHARE_IMPORT]: { method: "share.import" }
 };
 
+const TOKEN_REFRESH_CHANNELS = new Set<InvokeChannel>([
+  IPC.ADD_SERVER,
+  IPC.UPDATE_SERVER,
+  IPC.REMOVE_SERVER,
+  IPC.SET_SERVER_ENABLED,
+  IPC.CONFIGURE_AUTH,
+  IPC.PROJECT_SET_SERVER_ENABLED,
+  IPC.PROJECT_INIT,
+  IPC.PROJECT_REMOVE,
+  IPC.SYNC_ALL,
+  IPC.SHARE_IMPORT,
+  IPC.PLUGIN_INSTALL,
+  IPC.PLUGIN_UNINSTALL,
+  IPC.PLUGIN_ENABLE,
+  IPC.PLUGIN_DISABLE,
+  IPC.PLUGIN_UPDATE,
+  IPC.PLUGIN_ROLLBACK,
+  IPC.MARKETPLACE_INSTALL_PLUGIN
+]);
+
 let useControlService = false;
 
 async function viaControlService<C extends InvokeChannel>(channel: C, args: IpcArgs<C>, fn: Handler<C>): Promise<IpcResult<C>> {
   const route = CONTROL_ROUTES[channel];
   if (route) {
     await ensureControlService(getCliDaemonPath());
+    updateTrayForDaemonStatus(true);
     const result = await controlRequest<IpcResult<C> & AuthProbe & { added?: string }>(route.method, route.args ? route.args(args) : args);
     if (result?.authRequired && result.added) {
       queuePendingAuth({ serverName: result.added, oauthLikely: result.oauthLikely, oauthSupport: result.oauthSupport, status: result.authStatus });
     }
     if (channel === IPC.CONFIGURE_AUTH) dismissPendingAuth((args[0] as { serverName: string }).serverName);
     if (channel === IPC.REMOVE_SERVER) dismissPendingAuth(args[0] as string);
-    void refreshTokenCountsSoon();
+    if (channel === IPC.ADD_SERVER) safeMarkTelemetryMilestone("first_server_added");
+    if (channel === IPC.SYNC_ALL && (result as SyncSummary | undefined)?.hasErrors === false) safeMarkTelemetryMilestone("first_sync_succeeded");
+    if (TOKEN_REFRESH_CHANNELS.has(channel)) void refreshTokenCountsSoon();
     return result;
-  }
-  // Browser sign-in stays in Electron, under a daemon-owned writer lease.
-  if (channel === IPC.START_OAUTH) {
-    await ensureControlService(getCliDaemonPath());
-    const lease = await controlRequest<string>("lease.acquire", [process.pid, "OAuth login"]);
-    let succeeded = false;
-    try {
-      const result = await fn(...args);
-      succeeded = true;
-      return result;
-    } finally {
-      await controlRequest("lease.release", [lease, succeeded]);
-    }
   }
   return fn(...args);
 }
 
 /** Management commands always go to the service; only "snapshot" may run without starting it. */
 async function management<T>(method: string, args: unknown[] = []): Promise<T> {
-  if (method !== "snapshot") await ensureControlService(getCliDaemonPath());
+  if (method !== "snapshot") {
+    await ensureControlService(getCliDaemonPath());
+    updateTrayForDaemonStatus(true);
+  }
   return controlRequest<T>(method, args);
 }
 
@@ -316,7 +336,10 @@ function connectManagementEvents(): void {
     try {
       if (initial) {
         initial = false;
-        if (loadConfig().gateway.autoStart) await ensureControlService(getCliDaemonPath());
+        if (loadConfig().gateway.autoStart) {
+          await ensureControlService(getCliDaemonPath());
+          updateTrayForDaemonStatus(true);
+        }
       }
       unsubscribe?.();
       unsubscribe = subscribeControlEvents((event) => broadcast(IPC.MANAGEMENT_EVENT, event), retry);
@@ -438,6 +461,14 @@ export function parseServerInput(input: string): ParsedServerInput {
 }
 
 let tokenCountsInFlight: Promise<TokenCountsReport> | null = null;
+let statusInFlight: Promise<IpcResult<typeof IPC.GET_STATUS>> | null = null;
+
+async function loadStatus(): Promise<IpcResult<typeof IPC.GET_STATUS>> {
+  const config = loadMergedConfig();
+  const daemon = getDaemonStatus(config);
+  const report = await buildStatusReport(config, loadManagedIndex(), { ...daemon, running: false });
+  return { ...report, daemon, totalGlobalTokens: undefined, totalProjectTokens: undefined };
+}
 
 async function loadTokenCounts(): Promise<TokenCountsReport> {
   const config = loadMergedConfig();
@@ -547,11 +578,11 @@ export function registerIpcHandlers(options: { controlService?: boolean } = {}):
   // Status + gateway ----------------------------------------------------------
   // Fast path: never waits on the gateway's token counting (which can take up
   // to a minute). Context cost arrives separately via GET_TOKEN_COUNTS.
-  handle(IPC.GET_STATUS, async () => {
-    const config = loadMergedConfig();
-    const daemon = getDaemonStatus(config);
-    const report = await buildStatusReport(config, loadManagedIndex(), { ...daemon, running: false });
-    return { ...report, daemon, totalGlobalTokens: undefined, totalProjectTokens: undefined };
+  handle(IPC.GET_STATUS, () => {
+    statusInFlight ??= loadStatus().finally(() => {
+      statusInFlight = null;
+    });
+    return statusInFlight;
   });
 
   handle(IPC.GET_TOKEN_COUNTS, () => {

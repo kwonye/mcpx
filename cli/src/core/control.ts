@@ -8,7 +8,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { compileRuntimeSnapshot, clearRuntimeSnapshot } from "./runtime-snapshot.js";
-import { getControlEndpoint, getRuntimeDir } from "./paths.js";
+import { getConfigPath, getControlEndpoint, getRuntimeDir } from "./paths.js";
 import { processAlive } from "./file-state.js";
 import { loadConfig } from "./config.js";
 import { managementCommand } from "./management.js";
@@ -26,11 +26,17 @@ export function controlConnectOptions(): { socketPath: string } {
   return { socketPath: getControlEndpoint() };
 }
 
+const controlKeyCache = new Map<string, string>();
+
 function controlKey(): string {
   const file = path.join(getRuntimeDir(), "control.key");
+  const cached = controlKeyCache.get(file);
+  if (cached) return cached;
   fs.mkdirSync(getRuntimeDir(), { recursive: true, mode: 0o700 });
   if (!fs.existsSync(file)) { try { fs.writeFileSync(file, crypto.randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; } }
-  return fs.readFileSync(file, "utf8").trim();
+  const key = fs.readFileSync(file, "utf8").trim();
+  controlKeyCache.set(file, key);
+  return key;
 }
 function authorized(value: string | undefined): boolean {
   const a = Buffer.from(value ?? ""), b = Buffer.from(`Bearer ${controlKey()}`);
@@ -142,13 +148,35 @@ export function createManagementApi(): ManagementApi {
   compileRuntimeSnapshot();
   let reconciling = false;
   let observedPlan = "";
+  let lastConfigStamp = "";
+  let hasAutomaticTargets = false;
   const reconcile = setInterval(() => {
     if (reconciling) return;
+    const configFile = getConfigPath();
+    let stamp = "missing";
+    try {
+      const stat = fs.statSync(configFile);
+      stamp = `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      stamp = "missing";
+    }
+    if (stamp === lastConfigStamp && !hasAutomaticTargets) return;
+    if (stamp !== lastConfigStamp) {
+      lastConfigStamp = stamp;
+      try {
+        const cfg = loadConfig();
+        hasAutomaticTargets = Object.values(cfg.harnesses ?? {}).some((s) => s.mode === "automatic");
+      } catch {
+        hasAutomaticTargets = false;
+      }
+      if (!hasAutomaticTargets) return;
+    }
     reconciling = true;
     void coordinate(async () => {
       if (listOperations().some(operation => operation.phase === "recovery-required")) return;
       const config = loadConfig();
       const targets = Object.entries(config.harnesses ?? {}).filter(([, settings]) => settings.mode === "automatic").map(([id]) => id);
+      hasAutomaticTargets = targets.length > 0;
       if (!targets.length) return;
       const plan = planAdoption(targets);
       const fingerprint = sha256(JSON.stringify(plan.items));

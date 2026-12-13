@@ -76,12 +76,30 @@ export const CLIENT_NAMES: Record<string, string> = {
   opencode: "OpenCode",
   kiro: "Kiro",
   vscode: "VS Code",
+  "vscode-insiders": "VS Code Insiders",
   qwen: "Qwen Code",
   openclaw: "OpenClaw",
-  hermes: "Hermes"
+  hermes: "Hermes",
+  pi: "Pi",
+  antigravity: "Antigravity",
+  gemini: "Gemini CLI",
+  windsurf: "Windsurf",
+  zed: "Zed",
+  roo: "Roo Code",
+  amp: "Amp",
+  copilot: "GitHub Copilot CLI",
+  goose: "Goose",
+  droid: "Factory Droid"
 };
 
 export function clientName(clientId: string): string {
+  const atIndex = clientId.indexOf("@");
+  if (atIndex > 0) {
+    const base = clientId.slice(0, atIndex);
+    const projectPath = clientId.slice(atIndex + 1);
+    const folder = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
+    return `${CLIENT_NAMES[base] ?? titleCase(base)} · ${folder}`;
+  }
   return CLIENT_NAMES[clientId] ?? titleCase(clientId);
 }
 

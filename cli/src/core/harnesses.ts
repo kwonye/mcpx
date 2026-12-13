@@ -29,7 +29,10 @@ function scopedExtraAdapter(adapter: ClientAdapter, projectPath: string, relativ
   scoped.detectConfigPath = () => path.join(projectPath, relative);
   scoped.skillDirectory = () => path.join(projectPath, adapter.descriptor?.projectSkills ?? `.${adapter.id}/skills`);
   scoped.additionalSkillDirectories = () => [];
-  scoped.detectInstallation = () => ({ installed: fs.existsSync(scoped.detectConfigPath()!) || fs.existsSync(scoped.skillDirectory!()) });
+  scoped.detectInstallation = () => {
+    const skillDir = scoped.skillDirectory?.();
+    return { installed: fs.existsSync(scoped.detectConfigPath()!) || Boolean(skillDir && fs.existsSync(skillDir)) };
+  };
   scoped.descriptor = adapter.descriptor;
   return scoped;
 }
@@ -44,19 +47,22 @@ export function installationAdapters(config: McpxConfig, host: Partial<HostConte
   const result: Array<{ installation: HarnessInstallation; adapter: ClientAdapter }> = [];
   for (const adapter of getAdapters(host)) {
     const label = adapter.descriptor?.label ?? adapter.displayName ?? adapter.id;
-    const skillPaths = adapter.skillDirectory ? [adapter.skillDirectory()] : adapter.descriptor?.skillPath ? [path.join(homeDir(), adapter.descriptor.skillPath)] : [];
+    const primarySkillDir = adapter.skillDirectory?.();
+    const skillPaths = primarySkillDir ? [primarySkillDir] : adapter.descriptor?.skillPath ? [path.join(homeDir(), adapter.descriptor.skillPath)] : [];
     skillPaths.push(...(adapter.additionalSkillDirectories?.() ?? []));
     const configPath = adapter.detectConfigPath();
     const mode = config.harnesses?.[adapter.id]?.mode ?? "selected";
-    result.push({ adapter, installation: { id: adapter.id, harness: adapter.id, label, scope: "global", configPath, skillPaths, detected: isDetected(adapter, configPath, skillPaths), mode, transports: adapter.supportsHttp() ? ["http", "stdio"] : ["stdio"], components: adapter.syncSkills && skillPaths.length ? ["mcp", "skill"] : ["mcp"], reload: "Reload the harness configuration or restart its session." } });
+    const transports = adapter.supportsHttp() && !adapter.descriptor?.stdioBridge ? ["http", "stdio"] : ["stdio"];
+    result.push({ adapter, installation: { id: adapter.id, harness: adapter.id, label, scope: "global", configPath, skillPaths, detected: isDetected(adapter, configPath, skillPaths), mode, transports, components: adapter.syncSkills && skillPaths.length ? ["mcp", "skill"] : ["mcp"], reload: "Reload the harness configuration or restart its session." } });
     for (const project of Object.values(config.projects ?? {})) {
       const relative = adapter.descriptor?.projectConfig;
       if (!relative) continue;
       const scoped = adapter instanceof CatalogueAdapter ? adapter.forProject(project.path) : scopedExtraAdapter(adapter, project.path, relative);
       if (!scoped) continue;
       const scopedPath = scoped.detectConfigPath();
-      const skillPath = scoped.skillDirectory!();
-      result.push({ adapter: scoped, installation: { id: scoped.id, harness: adapter.id, label: `${label} · ${project.name}`, scope: "project", projectPath: project.path, configPath: scopedPath, skillPaths: [skillPath], detected: isDetected(scoped, scopedPath, [skillPath]), mode: config.harnesses?.[scoped.id]?.mode ?? "observe", transports: adapter.supportsHttp() ? ["http", "stdio"] : ["stdio"], components: ["mcp", "skill"], reload: "Reload the project session." } });
+      const skillPath = scoped.skillDirectory?.();
+      const scopedSkillPaths = skillPath ? [skillPath] : [];
+      result.push({ adapter: scoped, installation: { id: scoped.id, harness: adapter.id, label: `${label} · ${project.name}`, scope: "project", projectPath: project.path, configPath: scopedPath, skillPaths: scopedSkillPaths, detected: isDetected(scoped, scopedPath, scopedSkillPaths), mode: config.harnesses?.[scoped.id]?.mode ?? "observe", transports, components: scopedSkillPaths.length ? ["mcp", "skill"] : ["mcp"], reload: "Reload the project session." } });
     }
   }
   return result;

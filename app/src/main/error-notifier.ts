@@ -3,7 +3,7 @@ import { loadConfig, getDaemonStatus, SecretsManager, ensureGatewayToken } from 
 import { describeTokenError } from "../shared/token-error";
 import { GATEWAY_FETCH_TIMEOUT_MS } from "../shared/timeouts";
 import { loadDesktopSettings } from "./settings-store";
-import { openDashboard } from "./dashboard";
+import { navigateDashboard, openDashboard } from "./dashboard";
 
 export type ErrorKind = "call" | "reauth";
 
@@ -158,7 +158,13 @@ async function pollOnce(): Promise<void> {
 
     for (const item of toNotify) {
       const notification = new Notification({ title: item.title, body: item.body });
-      notification.on("click", () => openDashboard());
+      notification.on("click", () => {
+        if (item.kind === "reauth") {
+          navigateDashboard(`servers:auth:${item.server}`);
+        } else {
+          openDashboard();
+        }
+      });
       notification.show();
     }
   } catch {

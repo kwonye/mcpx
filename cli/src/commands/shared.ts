@@ -123,12 +123,16 @@ export async function performOAuthLogout(
   const removedSecrets = clearOAuthCredentials(serverName, secrets);
 
   let removedBinding: string | null = null;
-  if (spec.transport === "http" && spec.headers?.Authorization && isOAuthReference(spec.headers.Authorization) && oauthReferenceServerName(spec.headers.Authorization) === serverName) {
-    await mutateConfig((freshConfig) => {
-      const freshSpec = getServerSpecOrThrow(freshConfig, serverName);
-      removeAuthReference(freshSpec, { kind: "header", key: "Authorization" });
-    });
-    removedBinding = "Authorization";
+  if (spec.transport === "http" && spec.headers) {
+    const authHeaderKey = Object.keys(spec.headers).find((key) => key.toLowerCase() === "authorization");
+    const authHeaderValue = authHeaderKey ? spec.headers[authHeaderKey] : undefined;
+    if (authHeaderKey && authHeaderValue && isOAuthReference(authHeaderValue) && oauthReferenceServerName(authHeaderValue) === serverName) {
+      await mutateConfig((freshConfig) => {
+        const freshSpec = getServerSpecOrThrow(freshConfig, serverName);
+        removeAuthReference(freshSpec, { kind: "header", key: authHeaderKey });
+      });
+      removedBinding = authHeaderKey;
+    }
   }
 
   let sync: SyncSummary | undefined;
@@ -158,23 +162,32 @@ export async function promptLineWithDefault(rl: ReadlineInterface, prompt: strin
  * headless box with no `xdg-open`), so the flow can still be completed by hand.
  */
 export function openInBrowser(url: string): void {
-  const [command, args] =
-    process.platform === "darwin"
-      ? ["open", [url]]
-      : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
-        : ["xdg-open", [url]];
-
   const printFallback = () => {
     process.stdout.write(`Could not open a browser automatically. Open this URL to continue:\n${url}\n`);
   };
 
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      printFallback();
+      return;
+    }
+  } catch {
+    printFallback();
+    return;
+  }
+
+  const safeUrl = parsed.toString();
+  const [command, args] =
+    process.platform === "darwin"
+      ? ["open", [safeUrl]]
+      : process.platform === "win32"
+        ? ["rundll32.exe", ["url.dll,FileProtocolHandler", safeUrl]]
+        : ["xdg-open", [safeUrl]];
+
   try {
     const child = spawn(command, args, { detached: true, stdio: "ignore" });
-    // spawn failures (e.g. no `xdg-open` on this system) surface asynchronously via
-    // the "error" event rather than a synchronous throw; an unhandled one would
-    // crash the process, so it must be handled even though we don't otherwise care
-    // about this child process's lifecycle.
     child.on("error", printFallback);
     child.unref();
   } catch {

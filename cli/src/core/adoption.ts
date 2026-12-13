@@ -19,6 +19,14 @@ import { sha256, writeJsonAtomic } from "../util/fs.js";
 import { applyWrites, snapshot, snapshotHash, snapshotText, textSnapshot, type PlannedWrite, type FileSnapshot } from "./operations.js";
 import { listSkills } from "./skills.js";
 import { validateSkillPackage } from "./skills.js";
+import { buildProjectScopes } from "./sync.js";
+
+function hasUnsafeInterpolation(value: unknown): boolean {
+  if (typeof value === "string") return /\$\{|^!/m.test(value);
+  if (Array.isArray(value)) return value.some(hasUnsafeInterpolation);
+  if (value && typeof value === "object") return Object.values(value).some(hasUnsafeInterpolation);
+  return false;
+}
 
 const itemSchema = z.object({ id: z.string(), harness: z.string(), kind: z.enum(["mcp", "skill", "package"]), name: z.string(), path: z.string(), nativeKey: z.string(), fingerprint: z.string(), action: z.enum(["import", "reuse", "conflict", "unsupported"]), canonicalId: z.string(), reason: z.string().optional(), reload: z.string() });
 export const adoptionPlanSchema = z.object({ id: z.uuid(), createdAt: z.string(), configHash: z.string(), items: z.array(itemSchema), errors: z.array(z.string()) });
@@ -63,6 +71,11 @@ function scan(config: McpxConfig, targets?: string[]): { candidates: Candidate[]
     try {
       const result = adapter.scanForImports(config, index);
       for (const skipped of result.skipped) errors.push(`${installation.label}: ${skipped.sourceEntryName}: ${skipped.reason}`);
+      const fileHashes = new Map<string, string>();
+      const cachedFileHash = (p: string) => {
+        if (!fileHashes.has(p)) fileHashes.set(p, snapshotHash(snapshot(p)));
+        return fileHashes.get(p)!;
+      };
       for (const server of result.candidates) {
         const file = server.configPath ?? installation.configPath;
         if (!file) continue;
@@ -71,29 +84,31 @@ function scan(config: McpxConfig, targets?: string[]): { candidates: Candidate[]
         const existing = identities.get(`${scope}:${identity}`);
         let canonicalId = existing ?? (installation.projectPath ? `${cleanName(server.serverName).slice(0, 35)}-${sha256(installation.projectPath).slice(0, 8)}` : cleanName(server.serverName));
         const collision = !existing && names.has(canonicalId);
-        const unsafe = /\$\{|^!/m.test(JSON.stringify(server.spec));
-        const item: AdoptionItem = { id: sha256(`${installation.id}:mcp:${file}:${server.sourceEntryName}`).slice(0, 24), harness: installation.id, kind: "mcp", name: server.serverName, path: file, nativeKey: server.sourceEntryName, fingerprint: snapshotHash(snapshot(file)), canonicalId, action: unsafe ? "unsupported" : collision ? "conflict" : existing ? "reuse" : "import", reason: unsafe ? "Native variable or command interpolation needs explicit configuration before adoption." : collision ? "The name already belongs to a different configuration. Rename it before adopting." : undefined, reload: installation.reload };
+        const unsafe = hasUnsafeInterpolation(server.spec);
+        const item: AdoptionItem = { id: sha256(`${installation.id}:mcp:${file}:${server.sourceEntryName}`).slice(0, 24), harness: installation.id, kind: "mcp", name: server.serverName, path: file, nativeKey: server.sourceEntryName, fingerprint: cachedFileHash(file), canonicalId, action: unsafe ? "unsupported" : collision ? "conflict" : existing ? "reuse" : "import", reason: unsafe ? "Native variable or command interpolation needs explicit configuration before adoption." : collision ? "The name already belongs to a different configuration. Rename it before adopting." : undefined, reload: installation.reload };
         if (!unsafe && !collision) { identities.set(`${scope}:${identity}`, canonicalId); names.add(canonicalId); }
         candidates.push({ item, installation, server });
       }
       for (const directory of installation.skillPaths) {
         if (!fs.existsSync(directory)) continue;
+        const manifestPath = path.join(directory, "mcpx-skills.json");
+        let ownedPaths: Set<string> | null = null;
+        if (fs.existsSync(manifestPath)) {
+          const owned = z.object({ paths: z.array(z.string()) }).passthrough().parse(JSON.parse(fs.readFileSync(manifestPath, "utf8")));
+          ownedPaths = new Set(owned.paths);
+        }
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-          if (!entry.isDirectory() && !(entry.isFile() && entry.name.endsWith(".md"))) continue;
-          const manifestPath = path.join(directory, "mcpx-skills.json");
-          if (fs.existsSync(manifestPath)) {
-            const owned = z.object({ paths: z.array(z.string()) }).passthrough().parse(JSON.parse(fs.readFileSync(manifestPath, "utf8")));
-            if (owned.paths.includes(entry.name)) continue;
-          }
+          if (!entry.isDirectory()) continue;
+          if (ownedPaths?.has(entry.name)) continue;
           const source = path.join(directory, entry.name);
-          if (!entry.isDirectory() || !fs.existsSync(path.join(source, "SKILL.md"))) continue;
-          const content: FileSnapshot = entry.isDirectory() ? snapshot(source) : { kind: "directory", files: { "SKILL.md": { kind: "file", content: fs.readFileSync(source).toString("base64"), mode: 0o600 } }, mode: 0o755 };
+          if (!fs.existsSync(path.join(source, "SKILL.md"))) continue;
+          const content: FileSnapshot = snapshot(source);
           const fingerprint = snapshotHash(content);
-          const canonicalId = cleanName(entry.isDirectory() ? entry.name : path.basename(entry.name, ".md"));
+          const canonicalId = cleanName(entry.name);
           const existing = skillNames.get(canonicalId);
           let reason: string | undefined;
-          try { if (entry.isDirectory()) validateSkillPackage(source); else if (!/^---[\s\S]*?\nname:\s*[^\n]+[\s\S]*?\ndescription:\s*[^\n]+/m.test(fs.readFileSync(source, "utf8"))) throw new Error("Invalid skill"); } catch { reason = "Skill metadata is invalid; repair SKILL.md before adoption."; }
-          const item: AdoptionItem = { id: sha256(`${installation.id}:skill:${source}`).slice(0, 24), harness: installation.id, kind: "skill", name: entry.name, path: source, nativeKey: entry.name, fingerprint: snapshotHash(snapshot(source)), canonicalId, action: reason ? "unsupported" : existing && existing !== fingerprint ? "conflict" : existing ? "reuse" : "import", reason: reason ?? (existing && existing !== fingerprint ? "A different skill uses this name." : undefined), reload: installation.reload };
+          try { validateSkillPackage(source); } catch { reason = "Skill metadata is invalid; repair SKILL.md before adoption."; }
+          const item: AdoptionItem = { id: sha256(`${installation.id}:skill:${source}`).slice(0, 24), harness: installation.id, kind: "skill", name: entry.name, path: source, nativeKey: entry.name, fingerprint, canonicalId, action: reason ? "unsupported" : existing && existing !== fingerprint ? "conflict" : existing ? "reuse" : "import", reason: reason ?? (existing && existing !== fingerprint ? "A different skill uses this name." : undefined), reload: installation.reload };
           if (item.action === "import") skillNames.set(canonicalId, fingerprint);
           candidates.push({ item, installation, content });
         }
@@ -147,7 +162,9 @@ export async function applyAdoption(rawPlan: AdoptionPlan, selectedIds?: string[
         serversByHarness.set(item.harness, list);
       } else if (item.kind === "skill") {
         const canonical = path.join(getSkillPackagesRoot(), item.canonicalId);
-        adoptedSkills.push({ id: item.canonicalId, content: Buffer.from(candidate.content!.files!["SKILL.md"].content!, "base64").toString("utf8"), root: canonical, scope: installation.projectPath });
+        const files = candidate.content!.files!;
+        const skillKey = Object.keys(files).find(k => k.toLowerCase() === "skill.md") ?? "SKILL.md";
+        adoptedSkills.push({ id: item.canonicalId, content: Buffer.from(files[skillKey].content!, "base64").toString("utf8"), root: canonical, scope: installation.projectPath });
         if (!writes.has(canonical) && !fs.existsSync(canonical)) addWrite(canonical, candidate.content!);
         const skillTarget = path.extname(item.path) === ".md" ? path.join(canonical, "SKILL.md") : canonical;
         addWrite(item.path, { kind: "link", content: path.relative(path.dirname(item.path), skillTarget) });
@@ -195,15 +212,16 @@ export async function applyAdoption(rawPlan: AdoptionPlan, selectedIds?: string[
     }
     // Build native replacements in a private staging directory. Legacy adapters
     // remain codecs; no native entry is removed until all write intents are durable.
+    const projectScopes = buildProjectScopes(config);
     for (const [harness, entries] of serversByHarness) {
-      const original = installationAdapters(config).find(item => item.installation.id === harness)!;
+      const original = installations.find(item => item.installation.id === harness)!;
       const source = original.installation.configPath!;
       const stagePath = path.join(temp, sha256(harness) + path.extname(source));
       if (fs.existsSync(source)) fs.copyFileSync(source, stagePath);
       const staged = Object.create(original.adapter);
       staged.detectConfigPath = () => stagePath;
       const token = consumerToken(config, harness, original.installation.projectPath, secrets);
-      const result = staged.syncGateway(config, { managedIndex: index, managedIndexPath: getManagedIndexPath(), sourceEntriesToRemove: entries.map(entry => entry.item.nativeKey), managedEntries: Object.entries(config.servers).filter(([, spec]) => !spec.scope || spec.scope === original.installation.projectPath).map(([name, spec]) => ({ name: `${name} (mcpx)`, url: `http://127.0.0.1:${config.gateway.port}/mcp?upstream=${encodeURIComponent(name)}`, headers: { Authorization: `Bearer ${token}` }, enabled: spec.enabled !== false })) });
+      const result = staged.syncGateway(config, { managedIndex: index, managedIndexPath: getManagedIndexPath(), projectScopes, sourceEntriesToRemove: entries.map(entry => entry.item.nativeKey), managedEntries: Object.entries(config.servers).filter(([, spec]) => !spec.scope || spec.scope === original.installation.projectPath).map(([name, spec]) => ({ name: `${name} (mcpx)`, url: `http://127.0.0.1:${config.gateway.port}/mcp?upstream=${encodeURIComponent(name)}`, headers: { Authorization: `Bearer ${token}` }, enabled: spec.enabled !== false })) });
       if (result.status !== "SYNCED") throw new Error(result.message ?? "Native projection failed.");
       const stagedDoc = readNativeDocument(stagePath);
       const stagedServers = nativeServers(original.installation.harness, stagedDoc);

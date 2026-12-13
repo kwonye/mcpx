@@ -37,12 +37,15 @@ function parseCodexFlags(argv: string[]): ParsedCodexFlags {
     const arg = flagRegion[i];
 
     if (arg === "--env" || arg === "-e") {
-      const value = flagRegion[i + 1];
-      if (value && !value.startsWith("-")) {
-        envVars.push(value);
-        i++; // Skip the value
+      if (i + 1 < flagRegion.length) {
+        const value = flagRegion[i + 1];
+        if (value && !value.startsWith("-")) {
+          envVars.push(value);
+          i++;
+        } else {
+          envVars.push("");
+        }
       } else {
-        // Env without value - will be caught by validation
         envVars.push("");
       }
     } else if (arg === "--url") {
@@ -199,22 +202,15 @@ export function parseCodexArgs(argv: string[]): CodexParseResult {
 
   const name = beforeSeparator[0];
   
-  // Build normalized args for stdio
-  // mcpx add <name> <command> [args...] --env KEY=VALUE...
+  // Build normalized args for stdio:
+  // mcpx add <name> [--env KEY=VALUE...] -- <command> [args...]
   const normalized: string[] = [name!];
-  
-  // Add command and args
-  if (afterSeparator.length > 0) {
-    normalized.push(afterSeparator[0]!);
-    if (afterSeparator.length > 1) {
-      normalized.push(...afterSeparator.slice(1));
-    }
-  }
 
-  // Add env vars
   for (const envVar of flags.envVars) {
     normalized.push("--env", envVar);
   }
+
+  normalized.push("--", ...afterSeparator);
 
   return { normalizedArgs: normalized };
 }

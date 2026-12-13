@@ -384,12 +384,21 @@ function closeServer(server: http.Server): Promise<void> {
 
 export const OAUTH_LOGIN_TIMEOUT_MS = 120_000;
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderCallbackPage(kind: "success" | "error", detail?: string): string {
   const title = kind === "success" ? "Signed in" : "Sign-in failed";
   const message =
     kind === "success"
       ? "You're signed in. You can close this window and return to mcpx."
-      : (detail ?? "Something went wrong. You can close this window and try again in mcpx.");
+      : escapeHtml(detail ?? "Something went wrong. You can close this window and try again in mcpx.");
   const icon = kind === "success" ? "&#10003;" : "&#10007;";
   const closeScript = kind === "success" ? "<script>setTimeout(() => window.close(), 1500);</script>" : "";
 
@@ -770,6 +779,8 @@ export async function runOAuthLogin(
   }
 }
 
+const inFlightRefreshes = new Map<string, Promise<string>>();
+
 export async function getOAuthAccessToken(
   serverName: string,
   spec: HttpServerSpec,
@@ -791,50 +802,60 @@ export async function getOAuthAccessToken(
       throw new UpstreamError(serverName, "auth_expired", `No refresh token for "${serverName}". Re-authentication required.`);
     }
 
-    const provider = new McpxOAuthProvider(serverName, secrets);
-    const clientInformation = provider.clientInformation();
-    if (!clientInformation) {
-      throw new UpstreamError(serverName, "auth_expired", `No OAuth client info for "${serverName}". Re-authentication required.`);
+    const existingRefresh = inFlightRefreshes.get(serverName);
+    if (existingRefresh) {
+      return existingRefresh;
     }
 
-    let serverInfo: Awaited<ReturnType<typeof discoverOAuthServerInfo>>;
-    try {
-      const cachedDiscovery = provider.discoveryState();
-      serverInfo = cachedDiscovery ?? await discoverOAuthServerInfo(spec.url);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed/i.test(message)) {
-        throw new UpstreamError(serverName, "unreachable", `OAuth discovery failed: ${message}`);
+    const refreshWork = (async (): Promise<string> => {
+      const provider = new McpxOAuthProvider(serverName, secrets);
+      const clientInformation = provider.clientInformation();
+      if (!clientInformation) {
+        throw new UpstreamError(serverName, "auth_expired", `No OAuth client info for "${serverName}". Re-authentication required.`);
       }
-      throw new UpstreamError(serverName, "upstream_error", `OAuth discovery failed: ${message}`);
-    }
 
+      let serverInfo: Awaited<ReturnType<typeof discoverOAuthServerInfo>>;
+      try {
+        const cachedDiscovery = provider.discoveryState();
+        serverInfo = cachedDiscovery ?? await discoverOAuthServerInfo(spec.url);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed/i.test(message)) {
+          throw new UpstreamError(serverName, "unreachable", `OAuth discovery failed: ${message}`);
+        }
+        throw new UpstreamError(serverName, "upstream_error", `OAuth discovery failed: ${message}`);
+      }
+
+      try {
+        const refreshed = await refreshAuthorization(serverInfo.authorizationServerUrl, {
+          metadata: serverInfo.authorizationServerMetadata,
+          clientInformation,
+          refreshToken: stored.tokens.refresh_token!,
+          resource: serverInfo.resourceMetadata?.resource ? new URL(serverInfo.resourceMetadata.resource) : undefined
+        });
+        provider.saveTokens(refreshed);
+        return refreshed.access_token;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (
+          (err instanceof OAuthError
+            && (err.code === OAuthErrorCode.InvalidGrant || err.code === OAuthErrorCode.InvalidClient))
+          || /invalid_grant|invalid_client|4\d{2}/i.test(message)
+        ) {
+          throw new UpstreamError(serverName, "auth_expired", `OAuth refresh failed: ${message}`);
+        }
+        if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed/i.test(message)) {
+          throw new UpstreamError(serverName, "unreachable", `OAuth refresh failed: ${message}`);
+        }
+        throw new UpstreamError(serverName, "upstream_error", `OAuth refresh failed: ${message}`);
+      }
+    })();
+
+    inFlightRefreshes.set(serverName, refreshWork);
     try {
-      const refreshed = await refreshAuthorization(serverInfo.authorizationServerUrl, {
-        metadata: serverInfo.authorizationServerMetadata,
-        clientInformation,
-        refreshToken: stored.tokens.refresh_token,
-        resource: serverInfo.resourceMetadata?.resource ? new URL(serverInfo.resourceMetadata.resource) : undefined
-      });
-      provider.saveTokens(refreshed);
-      return refreshed.access_token;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      // Token endpoint 4xx / invalid_grant / invalid_client → auth_expired (keep tokens).
-      // The v2 SDK exposes OAuth failures through one typed error with a stable code;
-      // keep the message fallback for non-SDK fetch implementations.
-      if (
-        (err instanceof OAuthError
-          && (err.code === OAuthErrorCode.InvalidGrant || err.code === OAuthErrorCode.InvalidClient))
-        || /invalid_grant|invalid_client|4\d{2}/i.test(message)
-      ) {
-        throw new UpstreamError(serverName, "auth_expired", `OAuth refresh failed: ${message}`);
-      }
-      // Network errors → unreachable (keep tokens)
-      if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed/i.test(message)) {
-        throw new UpstreamError(serverName, "unreachable", `OAuth refresh failed: ${message}`);
-      }
-      throw new UpstreamError(serverName, "upstream_error", `OAuth refresh failed: ${message}`);
+      return await refreshWork;
+    } finally {
+      inFlightRefreshes.delete(serverName);
     }
   }
 

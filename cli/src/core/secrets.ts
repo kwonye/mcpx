@@ -44,8 +44,31 @@ export function describeSecretBackend(backend: SecretBackendKind): string {
   return "AES-256-GCM encrypted file (secrets.json + secrets.key in the data directory). The encryption key sits next to the ciphertext, so other programs running as your user can read these secrets. No system prompts, and it works in headless sessions.";
 }
 
+const backendCache = new Map<string, { mtimeMs: number; size: number; backend: SecretBackendKind }>();
+const fileSecretsCache = new Map<string, { storeMtimeMs: number; storeSize: number; keyMtimeMs: number; secrets: Record<string, string> }>();
+
+function invalidateFileCaches(storePath?: string): void {
+  backendCache.clear();
+  if (storePath) fileSecretsCache.delete(storePath);
+  else fileSecretsCache.clear();
+}
+
+function statSignature(filePath: string): { mtimeMs: number; size: number } | null {
+  try {
+    const stat = fs.statSync(filePath);
+    return { mtimeMs: stat.mtimeMs, size: stat.size };
+  } catch {
+    return null;
+  }
+}
+
 export function getSecretBackend(configPath = getConfigPath()): SecretBackendKind {
-  if (!fs.existsSync(configPath)) return "file";
+  const sig = statSignature(configPath);
+  if (!sig) return "file";
+  const cached = backendCache.get(configPath);
+  if (cached && cached.mtimeMs === sig.mtimeMs && cached.size === sig.size) {
+    return cached.backend;
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(fs.readFileSync(configPath, "utf8"));
@@ -56,11 +79,15 @@ export function getSecretBackend(configPath = getConfigPath()): SecretBackendKin
     throw new Error(`Config file at ${configPath} is not a JSON object, so the secret backend could not be determined.`);
   }
   const secrets = (raw as { secrets?: unknown }).secrets;
-  if (secrets === undefined) return "file";
+  if (secrets === undefined) {
+    backendCache.set(configPath, { ...sig, backend: "file" });
+    return "file";
+  }
   const parsed = secretBackendSchema.safeParse(secrets);
   if (!parsed.success) {
     throw new Error(`Invalid secrets.backend in ${configPath}. Expected "file" or "keychain".`);
   }
+  backendCache.set(configPath, { ...sig, backend: parsed.data.backend });
   return parsed.data.backend;
 }
 
@@ -121,7 +148,29 @@ function buildEnvelope(keyPath: string, data: unknown): EncryptedEnvelope {
 }
 
 function readFileSecretsLoose(storePath: string, keyPath: string): Record<string, string> | null {
-  return readSecretsData(storePath, keyPath)?.secrets ?? null;
+  const storeSig = statSignature(storePath);
+  const keySig = statSignature(keyPath);
+  if (storeSig && keySig) {
+    const cached = fileSecretsCache.get(storePath);
+    if (
+      cached
+      && cached.storeMtimeMs === storeSig.mtimeMs
+      && cached.storeSize === storeSig.size
+      && cached.keyMtimeMs === keySig.mtimeMs
+    ) {
+      return cached.secrets;
+    }
+  }
+  const data = readSecretsData(storePath, keyPath)?.secrets ?? null;
+  if (data && storeSig && keySig) {
+    fileSecretsCache.set(storePath, {
+      storeMtimeMs: storeSig.mtimeMs,
+      storeSize: storeSig.size,
+      keyMtimeMs: keySig.mtimeMs,
+      secrets: data
+    });
+  }
+  return data;
 }
 
 function readFileSecretsStrict(storePath: string, keyPath: string): Record<string, string> {
@@ -129,17 +178,19 @@ function readFileSecretsStrict(storePath: string, keyPath: string): Record<strin
   if (map === null && fs.existsSync(storePath)) {
     throw new Error(UNREADABLE_FILE_STORE);
   }
-  return map ?? {};
+  return map ? { ...map } : {};
 }
 
 function writeFileSecrets(storePath: string, keyPath: string, secrets: Record<string, string>): void {
   const envelope = buildEnvelope(keyPath, { secrets });
   writeJsonAtomic(storePath, envelope);
+  invalidateFileCaches(storePath);
 }
 
 function clearFileSecrets(storePath: string, keyPath: string): void {
   fs.rmSync(storePath, { force: true });
   fs.rmSync(keyPath, { force: true });
+  invalidateFileCaches(storePath);
 }
 
 function readBackendSecrets(backend: SecretBackendKind, storePath: string, keyPath: string): Record<string, string> {
@@ -224,6 +275,7 @@ export function switchSecretBackend(target: SecretBackendKind, configPath = getC
     }
 
     persistSecretBackend(target, configPath);
+    invalidateFileCaches(storePath);
     try {
       clearBackendSecrets(current, storePath, keyPath);
     } catch (err) {
@@ -254,20 +306,28 @@ export class SecretsManager {
   private readonly storePath: string;
   private readonly keyPath: string;
 
+  private readonly customStore: boolean;
+
   constructor(storePath = getSecretsStorePath(), keyPath = getSecretsKeyPath()) {
+    this.customStore = storePath !== getSecretsStorePath();
     this.storePath = storePath;
     this.keyPath = keyPath;
   }
 
   get backend(): SecretBackendKind {
+    if (this.customStore) return "file";
     return getSecretBackend();
   }
 
-  listSecretNames(): string[] {
+  getAllSecrets(): Record<string, string> {
     if (this.backend === "keychain") {
-      return Object.keys(readKeychainSecrets()).sort();
+      return { ...readKeychainSecrets() };
     }
-    return Object.keys(readFileSecretsLoose(this.storePath, this.keyPath) ?? {}).sort();
+    return { ...(readFileSecretsLoose(this.storePath, this.keyPath) ?? {}) };
+  }
+
+  listSecretNames(): string[] {
+    return Object.keys(this.getAllSecrets()).sort();
   }
 
   setSecret(name: string, value: string): void {

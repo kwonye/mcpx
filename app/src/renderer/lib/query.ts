@@ -12,6 +12,7 @@ interface Entry {
   fetcher?: () => Promise<unknown>;
   updatedAt: number;
   listeners: Set<() => void>;
+  enabledCount: number;
   version: number;
 }
 
@@ -22,7 +23,7 @@ export const FOCUS_REFETCH_THROTTLE_MS = 30_000;
 function entryFor(key: string): Entry {
   let entry = cache.get(key);
   if (!entry) {
-    entry = { updatedAt: 0, listeners: new Set(), version: 0 };
+    entry = { updatedAt: 0, listeners: new Set(), enabledCount: 0, version: 0 };
     cache.set(key, entry);
   }
   return entry;
@@ -101,7 +102,7 @@ function installFocusListener(): void {
   window.addEventListener("focus", () => {
     const now = Date.now();
     for (const [key, entry] of cache) {
-      if (entry.listeners.size > 0 && entry.fetcher && now - entry.updatedAt > FOCUS_REFETCH_THROTTLE_MS) void run(key);
+      if (entry.enabledCount > 0 && entry.fetcher && now - entry.updatedAt > FOCUS_REFETCH_THROTTLE_MS) void run(key);
     }
   });
 }
@@ -125,7 +126,11 @@ export function useQuery<T>(key: string, fetcher: () => Promise<T>, options: { e
     installFocusListener();
     if (!enabled) return;
     const current = entryFor(key);
+    current.enabledCount += 1;
     if (current.updatedAt === 0 && !current.promise) void run(key);
+    return () => {
+      current.enabledCount = Math.max(0, current.enabledCount - 1);
+    };
   }, [key, enabled]);
 
   const refetch = useCallback(() => run(key), [key]);
@@ -180,5 +185,7 @@ export function useMutation<A extends unknown[], R>(action: (...args: A) => Prom
     }
   }, []);
 
-  return { run: runAction, pending, error, reset: () => setError(null) };
+  const reset = useCallback(() => setError(null), []);
+
+  return { run: runAction, pending, error, reset };
 }

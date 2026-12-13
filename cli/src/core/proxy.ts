@@ -55,18 +55,18 @@ export async function runStdioProxy(serverName: string): Promise<void> {
         }
       );
 
-      server.setRequestHandler("tools/list", (request, context) => client.listTools(forwardedMcpParams(request.params, context) as never, { cacheMode: "bypass", allowInputRequired: true }));
-      server.setRequestHandler("resources/list", (request, context) => client.listResources(forwardedMcpParams(request.params, context) as never, { cacheMode: "bypass", allowInputRequired: true }));
-      server.setRequestHandler("prompts/list", (request, context) => client.listPrompts(forwardedMcpParams(request.params, context) as never, { cacheMode: "bypass", allowInputRequired: true }));
-      server.setRequestHandler("tools/call", (request, context) => client.callTool(forwardedMcpParams(request.params, context) as never, { allowInputRequired: true }));
-      server.setRequestHandler("resources/read", (request, context) => client.readResource(forwardedMcpParams(request.params, context) as never, { cacheMode: "bypass", allowInputRequired: true }));
-      server.setRequestHandler("prompts/get", (request, context) => client.getPrompt(forwardedMcpParams(request.params, context) as never, { allowInputRequired: true }));
+      server.setRequestHandler("tools/list", (request, context) => client.listTools(forwardedMcpParams(request.params, context) as never, { signal: context.mcpReq.signal, cacheMode: "bypass", allowInputRequired: true }));
+      server.setRequestHandler("resources/list", (request, context) => client.listResources(forwardedMcpParams(request.params, context) as never, { signal: context.mcpReq.signal, cacheMode: "bypass", allowInputRequired: true }));
+      server.setRequestHandler("prompts/list", (request, context) => client.listPrompts(forwardedMcpParams(request.params, context) as never, { signal: context.mcpReq.signal, cacheMode: "bypass", allowInputRequired: true }));
+      server.setRequestHandler("tools/call", (request, context) => client.callTool(forwardedMcpParams(request.params, context) as never, { signal: context.mcpReq.signal, allowInputRequired: true }));
+      server.setRequestHandler("resources/read", (request, context) => client.readResource(forwardedMcpParams(request.params, context) as never, { signal: context.mcpReq.signal, cacheMode: "bypass", allowInputRequired: true }));
+      server.setRequestHandler("prompts/get", (request, context) => client.getPrompt(forwardedMcpParams(request.params, context) as never, { signal: context.mcpReq.signal, allowInputRequired: true }));
 
       for (const method of ["skills/list", "skills/get"] as const) {
         const skillResult = method === "skills/list" ? z.object({ skills: z.array(z.unknown()) }).passthrough() : z.object({ skill: z.unknown() }).passthrough();
         const params = method === "skills/get" ? z.object({ uri: z.string() }).passthrough() : z.object({ cursor: z.string().optional() }).passthrough();
         server.setRequestHandler(method, { params, result: skillResult }, (params, context) =>
-          client.request({ method, params: forwardedMcpParams(params, context) }, skillResult));
+          client.request({ method, params: forwardedMcpParams(params, context) }, skillResult, { signal: context.mcpReq.signal }));
       }
 
       return server;

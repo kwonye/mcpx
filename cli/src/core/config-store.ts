@@ -17,27 +17,32 @@ function getLockPath(filePath: string): string {
   return `${filePath}.lock`;
 }
 
-function acquireLock(filePath: string): boolean {
+const MAX_LOCK_RETRIES = 5;
+
+function acquireLock(filePath: string, depth = 0): boolean {
   const lockPath = getLockPath(filePath);
   try {
     fs.mkdirSync(path.dirname(lockPath), { recursive: true });
     const fd = fs.openSync(lockPath, "wx");
-    fs.writeSync(fd, String(process.pid));
-    fs.closeSync(fd);
+    try {
+      fs.writeSync(fd, String(process.pid));
+    } finally {
+      fs.closeSync(fd);
+    }
     return true;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST" || depth >= MAX_LOCK_RETRIES) {
       return false;
     }
     // Stale lock check
     try {
       if (!lockOwnerAlive(lockPath)) {
         fs.unlinkSync(lockPath);
-        return acquireLock(filePath);
+        return acquireLock(filePath, depth + 1);
       }
     } catch {
       // lock file disappeared — retry
-      return acquireLock(filePath);
+      return acquireLock(filePath, depth + 1);
     }
     return false;
   }

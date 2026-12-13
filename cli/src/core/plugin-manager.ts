@@ -7,10 +7,11 @@ import { PluginDataManager } from "./plugin-data.js";
 import { PluginLifecycle } from "./plugin-lifecycle.js";
 import { parseSource } from "./plugin-source.js";
 import { readManifest, discoverComponents, hasManifest } from "./plugin-parse.js";
-import { loadConfig, saveConfig } from "./config.js";
+import { loadConfig } from "./config.js";
 import { mutateConfig } from "./config-store.js";
 import { synchronizeClients } from "./sync.js";
 import { SecretsManager } from "./secrets.js";
+import { protectServerSecrets } from "./adoption.js";
 import type {
   ManagedPlugin, PluginComponent, PluginManifest, PluginSource,
   DiscoveredComponents
@@ -98,8 +99,6 @@ export class PluginManager {
     const pluginId = `${pluginName}@${info.sha.slice(0, 8)}`;
 
     const dataDir = path.join(getPluginDataRoot(), pluginId);
-    ensureDir(dataDir);
-
     const enabled = options?.enabled ?? true;
     const discovered = info.components;
     const serverNames: string[] = discovered.mcpServers.map(s => `${pluginName}__${s.id}`);
@@ -164,17 +163,19 @@ export class PluginManager {
       for (const mcp of discovered.mcpServers) {
         const nsName = `${pluginName}__${mcp.id}`;
         const approved = plugin.approvals?.mcpServers !== false;
-        config.servers[nsName] = mcp.transport === "http" && mcp.url
-          ? { transport: "http", url: new URL(mcp.url).toString(), headers: mcp.headers, enabled: enabled && approved }
+        const spec = mcp.transport === "http" && mcp.url
+          ? protectServerSecrets(nsName, { transport: "http", url: new URL(mcp.url).toString(), headers: mcp.headers, enabled: enabled && approved }, this.secrets)
           : {
-              transport: "stdio",
+              transport: "stdio" as const,
               ...localCliCommand(["plugin-host", pluginId, mcp.id]),
               enabled: enabled && approved,
             };
+        config.servers[nsName] = spec;
       }
     }, this.configPath);
 
-    // Init data
+    // Init data only after config mutation succeeds.
+    ensureDir(dataDir);
     this.lifecycle.initData(pluginId);
 
     // Synchronize from the canonical config under the shared writer lock.
@@ -457,15 +458,16 @@ export async function setPluginProjectOverride(
   projectPath: string,
   override: { enabled?: boolean; components?: Partial<Record<string, boolean>> }
 ): Promise<void> {
+  const resolved = path.resolve(projectPath);
   await mutateConfig((config) => {
     const id = resolvePluginId(config, nameOrId);
     const plugin = config.plugins?.[id];
     if (!plugin) throw new Error(`Plugin ${id} not found`);
-    if (!config.projects?.[projectPath]) {
-      throw new Error(`Project "${projectPath}" is not registered. Run "mcpx project init" there first.`);
+    if (!config.projects?.[resolved]) {
+      throw new Error(`Project "${resolved}" is not registered. Run "mcpx project init" there first.`);
     }
     if (!plugin.projectOverrides) plugin.projectOverrides = {};
-    plugin.projectOverrides[projectPath] = { ...plugin.projectOverrides[projectPath], ...override };
+    plugin.projectOverrides[resolved] = { ...plugin.projectOverrides[resolved], ...override };
   });
 
   const secrets = new SecretsManager();
@@ -473,16 +475,17 @@ export async function setPluginProjectOverride(
 }
 
 export async function resetPluginProjectOverride(nameOrId: string, projectPath: string): Promise<void> {
+  const resolved = path.resolve(projectPath);
   await mutateConfig((config) => {
     const id = resolvePluginId(config, nameOrId);
     const plugin = config.plugins?.[id];
     if (!plugin) throw new Error(`Plugin ${id} not found`);
-    if (!config.projects?.[projectPath]) {
-      throw new Error(`Project "${projectPath}" is not registered. Run "mcpx project init" there first.`);
+    if (!config.projects?.[resolved]) {
+      throw new Error(`Project "${resolved}" is not registered. Run "mcpx project init" there first.`);
     }
 
-    if (!plugin.projectOverrides?.[projectPath]) return;
-    delete plugin.projectOverrides[projectPath];
+    if (!plugin.projectOverrides?.[resolved]) return;
+    delete plugin.projectOverrides[resolved];
     if (Object.keys(plugin.projectOverrides).length === 0) {
       delete plugin.projectOverrides;
     }
@@ -545,10 +548,11 @@ export async function pluginConfigSet(nameOrId: string, key: string, value: stri
     const plugin = config.plugins?.[id];
     if (!plugin) throw new Error(`Plugin ${id} not found`);
     if (projectPath) {
+      const resolved = path.resolve(projectPath);
       if (!plugin.projectOverrides) plugin.projectOverrides = {};
-      if (!plugin.projectOverrides[projectPath]) plugin.projectOverrides[projectPath] = {};
-      if (!plugin.projectOverrides[projectPath].config) plugin.projectOverrides[projectPath].config = {};
-      (plugin.projectOverrides[projectPath].config as Record<string, unknown>)[key] = value;
+      if (!plugin.projectOverrides[resolved]) plugin.projectOverrides[resolved] = {};
+      if (!plugin.projectOverrides[resolved].config) plugin.projectOverrides[resolved].config = {};
+      (plugin.projectOverrides[resolved].config as Record<string, unknown>)[key] = value;
     } else {
       if (!plugin.config) plugin.config = {};
       (plugin.config as Record<string, unknown>)[key] = value;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildEntries, buildSpec, rowsFromBindings, rowsFromRecord, validateServerName } from "../../src/renderer/lib/serverSpec";
-import { deriveClientState, deriveServerState, installationName, syncedClients } from "../../src/renderer/lib/domain";
+import { clientName, deriveClientState, deriveServerState, installationName, syncedClients } from "../../src/renderer/lib/domain";
 import { formatTokens, relativeTime, tildify } from "../../src/renderer/lib/format";
 import { parseNavigation } from "../../src/renderer/shell/navigation";
 import { isClientAddCommand, looksLikeUrl, suggestNameFromCommand, suggestNameFromUrl } from "../../src/shared/server-input";
@@ -142,7 +142,15 @@ describe("navigation messages", () => {
 describe("add-server input", () => {
   it("classifies input and suggests names", () => {
     expect(isClientAddCommand("claude mcp add github https://x")).toBe(true);
+    expect(isClientAddCommand("openclaw mcp set supabase https://x")).toBe(true);
+    expect(isClientAddCommand("gemini mcp add srv https://x")).toBe(true);
+    expect(isClientAddCommand("copilot mcp add srv https://x")).toBe(true);
+    expect(isClientAddCommand("amp mcp add srv https://x")).toBe(true);
+    expect(isClientAddCommand("droid mcp add srv -- npx pkg")).toBe(true);
     expect(isClientAddCommand("code --add-mcp '{}'")).toBe(true);
+    expect(clientName("zed")).toBe("Zed");
+    expect(clientName("droid")).toBe("Factory Droid");
+    expect(clientName("cursor@/Users/ana/src/web")).toBe("Cursor · web");
     expect(isClientAddCommand("npx -y foo")).toBe(false);
     expect(looksLikeUrl("https://mcp.linear.app/mcp")).toBe(true);
     expect(suggestNameFromUrl("https://mcp.linear.app/mcp")).toBe("linear");

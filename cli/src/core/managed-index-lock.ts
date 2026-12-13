@@ -10,7 +10,10 @@ export function withManagedIndexLock<T>(lockPath: string, fn: () => T, timeoutMs
     try {
       fs.writeFileSync(lockPath, `${process.pid}\n`, { flag: "wx" });
       break;
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw error;
+      }
       if (!lockOwnerAlive(lockPath)) {
         try { fs.unlinkSync(lockPath); } catch {}
         continue;

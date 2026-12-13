@@ -20,6 +20,28 @@ function within(base: string, relative: string): string {
   return target;
 }
 
+function removeTargetSafe(target: string): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    try {
+      fs.unlinkSync(target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return;
+      if (code !== "EPERM" && code !== "EISDIR") throw error;
+      fs.rmdirSync(target);
+    }
+    return;
+  }
+  fs.rmSync(target, { recursive: true, force: true });
+}
+
 export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "dir"): void {
   if (layout !== "dir") throw new Error("Agent Skills must be projected as directories containing SKILL.md");
   skills = skills.map(skill => {
@@ -28,6 +50,9 @@ export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "
     return { ...skill, projectionPath: skill.projectionPath ?? metadata.name };
   });
   const manifestPath = path.join(targetDir, OWNERSHIP_MANIFEST);
+  if (skills.length === 0 && !fs.existsSync(manifestPath)) {
+    return;
+  }
   let owned: z.infer<typeof ownershipSchema> = { version: 1, paths: [], hashes: {} };
   if (fs.existsSync(manifestPath)) {
     // Fail closed: corrupt ownership cannot authorize overwriting or deletion.
@@ -41,7 +66,7 @@ export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "
     const target = within(targetDir, relative);
     const current = pathFingerprint(target);
     if (!wanted.has(relative) && current !== null) {
-      if (owned.hashes[relative] === current) fs.rmSync(target, { recursive: true, force: true });
+      if (owned.hashes[relative] === current) removeTargetSafe(target);
       else { conflicts.push(relative); retained.add(relative); if (owned.hashes[relative]) written[relative] = owned.hashes[relative]; }
     }
   }
@@ -54,7 +79,13 @@ export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "
       // Old manifests lacked hashes. Migrate only projections matching their source.
       const stat = fs.lstatSync(target);
       let matches = false;
-      if (skill.root && fs.existsSync(skill.root)) matches = stat.isSymbolicLink() ? fs.realpathSync(target) === fs.realpathSync(skill.root) : current === pathFingerprint(skill.root);
+      if (skill.root && fs.existsSync(skill.root)) {
+        if (stat.isSymbolicLink()) {
+          try { matches = fs.realpathSync(target) === fs.realpathSync(skill.root); } catch { matches = false; }
+        } else {
+          matches = current === pathFingerprint(skill.root);
+        }
+      }
       else if (stat.isDirectory() && fs.readdirSync(target).length === 1) {
         const file = path.join(target, "SKILL.md");
         matches = fs.existsSync(file) && fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8") === skill.content;
@@ -69,7 +100,7 @@ export function projectSkillsToDir(targetDir: string, skills: Skill[], layout: "
     }
     if (skill.root && fs.existsSync(skill.root)) {
       if (path.resolve(target) === path.resolve(skill.root)) continue; // canonical source is never a projection
-      if (current !== null) fs.rmSync(target, { recursive: true, force: true });
+      if (current !== null) removeTargetSafe(target);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       try { fs.symlinkSync(path.relative(path.dirname(target), path.resolve(skill.root)), target, process.platform === "win32" ? "junction" : "dir"); }
       catch { fs.cpSync(skill.root, target, { recursive: true, dereference: true }); }

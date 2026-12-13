@@ -9,6 +9,9 @@ import { listSkills, validateSkillPackage } from "./skills.js";
 import { getSkillsDir, ensureDir } from "./paths.js";
 import type { UpstreamServerSpec } from "../types.js";
 import { validateSkillId } from "./identifiers.js";
+import { validateServerName } from "./registry.js";
+import { protectServerSecrets } from "./adoption.js";
+import { SecretsManager } from "./secrets.js";
 
 const ENVIRONMENT_FILE = "mcpx.environment.json";
 const LOCK_FILE = "mcpx.environment.lock.json";
@@ -88,7 +91,7 @@ function scrubServer(name: string, spec: UpstreamServerSpec, inputs: Array<{ nam
     result.url = spec.url;
     if (spec.headers) {
       result.headers = Object.fromEntries(Object.entries(spec.headers).map(([key, value]) => {
-        if (value.startsWith("secret://")) return [key, value];
+        if (/^(secret|oauth):\/\//.test(value)) return [key, value];
         const inputName = `server.${name}.header.${key}`;
         inputs.push({ name: inputName, description: `HTTP header ${key} for ${name}` });
         return [key, `{{input:${inputName}}}`];
@@ -178,18 +181,20 @@ export async function importEnvironment(sourceDirectory: string, options: { lock
     validateSkillPackage(packagePath);
     parseAgentSkill(fs.readFileSync(path.join(packagePath, "SKILL.md"), "utf8"), entry.id);
     const expected = lock.packages[`${entry.kind}:${entry.id}`]?.sha256;
-    if (options.locked && expected && expected !== sha256Tree(packagePath)) throw new Error(`Package integrity check failed: ${entry.id}`);
+    if (options.locked && (!expected || expected !== sha256Tree(packagePath))) throw new Error(`Package integrity check failed: ${entry.id}`);
   }
   const inputs = options.inputs ?? {};
   const missingInputs = environment.inputs.map((input) => input.name).filter((name) => !inputs[name]);
   if (options.dryRun) return { importedSkills: environment.skills.map((entry) => entry.id), importedPlugins: environment.plugins.map((entry) => entry.id), importedServers: Object.keys(environment.servers), missingInputs };
   const currentConfig = loadConfig();
+  const secrets = new SecretsManager();
   for (const entry of environment.skills) {
     validateSkillId(entry.id);
     const target = path.join(getSkillsDir(), entry.id);
     if (fs.existsSync(target) && sha256Tree(target) !== sha256Tree(resolveSharePath(root, entry.path))) throw new Error(`Skill already exists with different content: ${entry.id}`);
   }
   for (const [name, raw] of Object.entries(environment.servers)) {
+    validateServerName(name);
     if (currentConfig.servers[name] && JSON.stringify(currentConfig.servers[name]) !== JSON.stringify(replaceInputs(raw, inputs))) throw new Error(`Server already exists with different configuration: ${name}`);
   }
   const targetSkills = getSkillsDir();
@@ -207,7 +212,7 @@ export async function importEnvironment(sourceDirectory: string, options: { lock
   await mutateConfig((fresh) => {
     for (const [name, raw] of Object.entries(environment.servers)) {
       if (fresh.servers[name]) continue;
-      fresh.servers[name] = replaceInputs(raw, inputs) as UpstreamServerSpec;
+      fresh.servers[name] = protectServerSecrets(name, replaceInputs(raw, inputs) as UpstreamServerSpec, secrets);
       importedServers.push(name);
     }
   });

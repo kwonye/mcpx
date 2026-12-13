@@ -1,7 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseToml, stringify as stringifyToml } from "@iarna/toml";
-import YAML from "yaml";
 import type {
   ClientAdapter,
   ClientImportScanResult,
@@ -15,9 +13,9 @@ import type {
   SyncClientOptions,
   SyncResult
 } from "../types.js";
+import { readNativeDocument, writeNativeDocument } from "../core/native-document.js";
 import { syncProjectPluginSkills } from "../core/plugin-projections.js";
 import { projectSkillsToDir } from "../core/skill-projections.js";
-import { writeJsonAtomic } from "../util/fs.js";
 import { rawEntrySchema, type ClientDefinition, type ConfigFormat } from "./catalogue.js";
 import { findOnPath, joinPath, type HostContext } from "./host.js";
 import {
@@ -37,31 +35,15 @@ type JsonObject = Record<string, unknown>;
 
 /** Read a client config document. Missing → {}. Unparseable → throws (never silently overwritten). */
 function readDocument(format: ConfigFormat, filePath: string, displayName: string): JsonObject {
-  if (!fs.existsSync(filePath)) {
-    return {};
-  }
-  const text = fs.readFileSync(filePath, "utf8");
-  if (text.trim().length === 0) {
-    return {};
-  }
   try {
-    if (format === "toml") return parseToml(text) as JsonObject;
-    if (format === "yaml") return (YAML.parse(text) ?? {}) as JsonObject;
-    return JSON.parse(text) as JsonObject;
+    return readNativeDocument(filePath, format);
   } catch {
     throw new Error(`${displayName} config at ${filePath} could not be parsed as ${format.toUpperCase()}; refusing to overwrite it.`);
   }
 }
 
 function writeDocument(format: ConfigFormat, filePath: string, doc: JsonObject): void {
-  if (format === "json") {
-    writeJsonAtomic(filePath, doc);
-    return;
-  }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmpPath, format === "toml" ? stringifyToml(doc as never) : YAML.stringify(doc), { mode: 0o600 });
-  fs.renameSync(tmpPath, filePath);
+  writeNativeDocument(filePath, doc, format);
 }
 
 /** Return the (created-if-missing) object at `keys` inside `doc`. */
@@ -95,7 +77,8 @@ export class CatalogueAdapter implements ClientAdapter {
       projectConfig: def.projectConfig,
       projectSkills: def.projectSkills,
       skillLayout: def.skillsLayout,
-      pluginComponents: def.pluginComponents
+      pluginComponents: def.pluginComponents,
+      stdioBridge: def.stdioBridge
     };
   }
 
@@ -114,9 +97,12 @@ export class CatalogueAdapter implements ClientAdapter {
     return candidates.find((candidate) => this.host.exists(candidate)) ?? candidates[0];
   }
 
-  skillDirectory(): string {
-    if (this.projectPath) return joinPath(this.host, this.projectPath, this.def.projectSkills ?? `.${this.def.id}/skills`);
-    return this.def.skillsDir(this.host);
+  skillDirectory(): string | undefined {
+    if (this.projectPath) {
+      if (!this.def.skillsDir && !this.def.projectSkills) return undefined;
+      return joinPath(this.host, this.projectPath, this.def.projectSkills ?? `.${this.def.id}/skills`);
+    }
+    return this.def.skillsDir?.(this.host);
   }
 
   additionalSkillDirectories(): string[] {
@@ -129,7 +115,9 @@ export class CatalogueAdapter implements ClientAdapter {
 
   detectInstallation(): ClientInstallation {
     if (this.projectPath) {
-      const found = [this.detectConfigPath(), this.skillDirectory()].find((marker) => this.host.exists(marker));
+      const skillDir = this.skillDirectory();
+      const markers = skillDir ? [this.detectConfigPath(), skillDir] : [this.detectConfigPath()];
+      const found = markers.find((marker) => this.host.exists(marker));
       return found ? { installed: true, evidence: found } : { installed: false };
     }
     const markers = [...this.def.configPaths(this.host), ...this.def.installMarkers(this.host)];
@@ -151,15 +139,18 @@ export class CatalogueAdapter implements ClientAdapter {
   }
 
   syncSkills(skills: Skill[]): void {
-    projectSkillsToDir(this.skillDirectory(), skills, this.def.skillsLayout);
+    const dir = this.skillDirectory();
+    if (!dir) return;
+    projectSkillsToDir(dir, skills, this.def.skillsLayout);
   }
 
   syncPlugins(plugins: PluginSyncInput[]): PluginSyncResult {
     // Plugin skills are projected only into clients that declare them (not e.g. Claude Desktop).
-    if (!this.def.pluginComponents?.includes("skills")) {
+    const dir = this.skillDirectory();
+    if (!dir || !this.def.pluginComponents?.includes("skills")) {
       return { clientId: this.id, status: "SKIPPED", projectedDirs: [], unsupported: ["skills", "hooks", "agents", "commands"] };
     }
-    return syncProjectPluginSkills(this.id, this.skillDirectory(), plugins);
+    return syncProjectPluginSkills(this.id, dir, plugins);
   }
 
   scanForImports(_config: McpxConfig, managedIndex: ManagedIndex): ClientImportScanResult {
@@ -174,7 +165,7 @@ export class CatalogueAdapter implements ClientAdapter {
     const disabledNames = this.def.disabledNames?.(doc) ?? new Set<string>();
 
     for (const [name, rawEntry] of Object.entries(sources)) {
-      if (isManagedGatewayProjection(name) || managedIndex.managed[this.id]?.entries?.[name]) {
+      if ((this.def.isManagedName?.(name) ?? isManagedGatewayProjection(name)) || managedIndex.managed[this.id]?.entries?.[name]) {
         continue;
       }
 
@@ -229,7 +220,9 @@ export class CatalogueAdapter implements ClientAdapter {
 
       writeDocument(this.def.format, configPath, doc);
       // Fingerprint entries as the client will read them back (TOML/YAML round-trips included).
-      const onDisk = containerOf(readDocument(this.def.format, configPath, this.displayName), this.def.container);
+      const onDisk = this.def.format === "json"
+        ? servers
+        : containerOf(readDocument(this.def.format, configPath, this.displayName), this.def.container);
       setManagedEntries(
         options.managedIndex,
         this.id,

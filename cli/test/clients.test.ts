@@ -28,7 +28,8 @@ describe("client catalogue paths", () => {
   it("covers every client id", () => {
     expect(CLIENT_IDS).toEqual([
       "claude", "claude-desktop", "codex", "cursor", "cline", "opencode", "kiro",
-      "vscode", "vscode-insiders", "qwen", "openclaw", "hermes", "pi"
+      "vscode", "vscode-insiders", "qwen", "openclaw", "hermes", "pi",
+      "antigravity", "gemini", "windsurf", "zed", "roo", "amp", "copilot", "goose", "droid"
     ]);
   });
 
@@ -46,7 +47,16 @@ describe("client catalogue paths", () => {
       qwen: "C:\\Users\\me\\.qwen\\settings.json",
       openclaw: "C:\\Users\\me\\.openclaw\\openclaw.json",
       hermes: "C:\\Users\\me\\.hermes\\config.yaml",
-      pi: "C:\\Users\\me\\.pi\\agent\\mcp.json"
+      pi: "C:\\Users\\me\\.pi\\agent\\mcp.json",
+      antigravity: "C:\\Users\\me\\.gemini\\config\\mcp_config.json",
+      gemini: "C:\\Users\\me\\.gemini\\settings.json",
+      windsurf: "C:\\Users\\me\\.codeium\\windsurf\\mcp_config.json",
+      zed: "C:\\Users\\me\\AppData\\Roaming\\Zed\\settings.json",
+      roo: "C:\\Users\\me\\AppData\\Roaming\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline\\settings\\mcp_settings.json",
+      amp: "C:\\Users\\me\\AppData\\Roaming\\amp\\settings.json",
+      copilot: "C:\\Users\\me\\.copilot\\mcp-config.json",
+      goose: "C:\\Users\\me\\AppData\\Roaming\\Block\\goose\\config\\config.yaml",
+      droid: "C:\\Users\\me\\.factory\\mcp.json"
     });
   });
 
@@ -247,11 +257,25 @@ describe("sync only writes installed clients", () => {
     expect(fs.existsSync(path.join(appData, "Code"))).toBe(false);
   });
 
+  it("supports JSONC comments and trailing commas in VS Code configs", () => {
+    const { env, config, host } = setup("mcpx-clients-jsonc-ok-");
+    const vscodePath = path.join(env.root, "Library", "Application Support", "Code", "User", "mcp.json");
+    fs.mkdirSync(path.dirname(vscodePath), { recursive: true });
+    const original = "{\n  // comment\n  \"servers\": {},\n}\n";
+    fs.writeFileSync(vscodePath, original);
+
+    const summary = syncAllClients(config, new SecretsManager(), { host });
+
+    expect(summary.results.find((result) => result.clientId === "vscode")?.status).toBe("SYNCED");
+    const parsed = JSON.parse(fs.readFileSync(vscodePath, "utf8")) as { servers: Record<string, unknown> };
+    expect(Object.keys(parsed.servers).length).toBeGreaterThan(0);
+  });
+
   it("refuses to overwrite a config it cannot parse", () => {
     const { env, config, host } = setup("mcpx-clients-jsonc-");
     const vscodePath = path.join(fixtureAppData(env.root), "Code", "User", "mcp.json");
     fs.mkdirSync(path.dirname(vscodePath), { recursive: true });
-    const original = "{\n  // comment\n  \"servers\": {}\n}\n";
+    const original = "{\n  \"servers\": { broken json\n";
     fs.writeFileSync(vscodePath, original);
 
     const summary = syncAllClients(config, new SecretsManager(), { host });

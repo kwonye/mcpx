@@ -28,11 +28,16 @@ function fsyncBestEffort(descriptor: number): void {
 
 export function writeJsonAtomic(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
   const content = `${JSON.stringify(data, null, 2)}\n`;
-  const descriptor = fs.openSync(tempPath, "w", 0o600);
-  try { fs.writeFileSync(descriptor, content); fsyncBestEffort(descriptor); } finally { fs.closeSync(descriptor); }
-  fs.renameSync(tempPath, filePath);
+  try {
+    const descriptor = fs.openSync(tempPath, "w", 0o600);
+    try { fs.writeFileSync(descriptor, content); fsyncBestEffort(descriptor); } finally { fs.closeSync(descriptor); }
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw error;
+  }
   if (process.platform !== "win32") {
     const directory = fs.openSync(path.dirname(filePath), "r");
     try { fsyncBestEffort(directory); } finally { fs.closeSync(directory); }

@@ -10,7 +10,12 @@ export const CLIENT_ADD_PREFIXES = [
   "codex mcp add",
   "qwen mcp add",
   "openclaw mcp add",
+  "openclaw mcp set",
   "hermes mcp add",
+  "gemini mcp add",
+  "copilot mcp add",
+  "amp mcp add",
+  "droid mcp add",
   "code --add-mcp"
 ] as const;
 

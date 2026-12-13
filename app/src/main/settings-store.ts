@@ -55,7 +55,9 @@ export function loadDesktopSettings(): DesktopSettings {
   try {
     const raw = fs.readFileSync(filePath, "utf8");
     const parsed = JSON.parse(raw);
-    return saveDesktopSettings(normalizeSettings(parsed));
+    const normalized = normalizeSettings(parsed);
+    const serialized = `${JSON.stringify(normalized, null, 2)}\n`;
+    return raw === serialized ? normalized : saveDesktopSettings(normalized);
   } catch {
     return saveDesktopSettings(DEFAULT_DESKTOP_SETTINGS);
   }

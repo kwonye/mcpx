@@ -1,8 +1,5 @@
 import type { Command } from "commander";
-import { loadConfig } from "../core/config.js";
-import { mutateConfig } from "../core/config-store.js";
 import { listSkills, getSkill, saveSkill, deleteSkill, customizeSkill, installSkillFromSource, pinSkill, unpinSkill, updateSkill, rollbackSkill } from "../core/skills.js";
-import { SecretsManager } from "../core/secrets.js";
 import { synchronizeClients } from "../core/sync.js";
 import { captureTelemetryEvent, durationBucket } from "../core/telemetry.js";
 import { ensureExitCodeForSyncFailures, type CommandContext } from "./shared.js";
@@ -72,8 +69,10 @@ export function registerSkill(program: Command, _ctx: CommandContext): void {
     .command("customize <id>")
     .option("--name <name>", "Name for the authored copy")
     .description("Create an editable authored copy of an installed skill")
-    .action((id: string, options: { name?: string }) => {
+    .action(async (id: string, options: { name?: string }) => {
       const customized = customizeSkill(id, options.name ?? id);
+      const summary = await synchronizeClients();
+      ensureExitCodeForSyncFailures(summary.hasErrors);
       process.stdout.write(`Skill "${customized.id}" is now editable.\n`);
     });
 

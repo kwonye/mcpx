@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { McpxConfig, UpstreamServerSpec } from "../types.js";
 import { tokenizeCommandLine } from "./add-command.js";
 
@@ -21,6 +22,18 @@ function repairServerSpec(spec: UpstreamServerSpec): UpstreamServerSpec | null {
 
   if (isClientInternalCommand(spec.command)) {
     return null;
+  }
+
+  // Preserve Windows drive paths and existing executable paths containing spaces.
+  if (/^[A-Za-z]:\\/.test(spec.command) || fs.existsSync(spec.command)) {
+    if (isHttpUrl(spec.command) && (!spec.args || spec.args.length === 0)) {
+      return {
+        transport: "http",
+        url: spec.command,
+        enabled: spec.enabled
+      };
+    }
+    return spec;
   }
 
   let commandParts: string[];

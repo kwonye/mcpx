@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { useMutation } from "../../lib/query";
 import { refreshAddons, usePlugins } from "../../hooks/useAddons";
+import { refreshStatus } from "../../hooks/useServers";
 import { needsApproval, pluginSource, pluginState } from "./plugin-helpers";
 import { PluginDetailDialog } from "./PluginDetailDialog";
 
@@ -19,7 +20,7 @@ export function InstalledTab({ onDiscover }: { onDiscover: () => void }) {
   const install = useMutation(async () => {
     const plugin = await api().plugins.install(source.trim());
     setSource((current) => current === source ? "" : current);
-    await refreshAddons();
+    await Promise.all([refreshAddons(), refreshStatus()]);
     toast.success(`Installed ${plugin.name}`);
   });
 
@@ -62,7 +63,7 @@ export function InstalledTab({ onDiscover }: { onDiscover: () => void }) {
         <EmptyState
           icon={Puzzle}
           title="No plugins installed"
-          description="Plugins bundle servers, skills, commands and agents into one install."
+          description="Plugins bundle MCP servers and standard Agent Skills into one install."
           actions={<Button variant="primary" onClick={onDiscover}>Browse plugins</Button>}
         />
       ) : (
@@ -85,7 +86,7 @@ export function InstalledTab({ onDiscover }: { onDiscover: () => void }) {
           await api().plugins.uninstall(uninstalling.id, true);
           toast.success(`Uninstalled ${uninstalling.name}`);
           setUninstalling(null);
-          await refreshAddons();
+          await Promise.all([refreshAddons(), refreshStatus()]);
         }}
         onCancel={() => setUninstalling(null)}
       />
@@ -110,7 +111,7 @@ function PluginRow({ plugin, onOpen, onUninstall }: { plugin: ManagedPlugin; onO
       const next = await api().plugins.rollback(plugin.id);
       toast.success(`Rolled ${plugin.name} back to v${next.version}`);
     }
-    await refreshAddons();
+    await Promise.all([refreshAddons(), refreshStatus()]);
   });
 
   return (

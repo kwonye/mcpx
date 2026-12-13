@@ -25,18 +25,29 @@ export class PluginCache {
   }
 
   private sourceDir(source: PluginSource): string {
-    // Local keys are a path hash. Embedding the absolute path made marketplace
-    // installs longer than Windows MAX_PATH, and libuv then fails spawn with ENOENT.
+    const sanitizeSegment = (raw: string) =>
+      raw
+        .split(/[\\/]+/)
+        .filter((seg) => seg && seg !== "." && seg !== "..")
+        .join("_")
+        .replace(/[^a-zA-Z0-9_@-]/g, "_") || "plugin";
+
     const key = source.type === "github"
-      ? `github_${source.original.split("@")[0].replace(/[^a-zA-Z0-9_/-]/g, "_")}`
+      ? `github_${sanitizeSegment(source.original.split("@")[0])}`
       : source.type === "npm"
-      ? `npm_${(source.packageName ?? source.original.replace(/^npm:/, "").split("@")[0]).replace(/[^a-zA-Z0-9_/-]/g, "_")}`
+      ? `npm_${sanitizeSegment(source.packageName ?? source.original.replace(/^npm:/, "").split("@")[0])}`
       : source.type === "local"
       ? `local_${crypto.createHash("sha256").update(path.resolve(source.original)).digest("hex").slice(0, 32)}`
       : source.type === "git-subdir"
-      ? `git_subdir_${`${source.original}/${source.path ?? ""}`.replace(/[^a-zA-Z0-9_./@-]/g, "_")}`
-      : `git_${source.original.replace(/[^a-zA-Z0-9_./@-]/g, "_")}`;
-    return path.join(this.cacheRoot, key);
+      ? `git_subdir_${crypto.createHash("sha256").update(`${source.original}/${source.path ?? ""}`).digest("hex").slice(0, 32)}`
+      : `git_${crypto.createHash("sha256").update(source.original).digest("hex").slice(0, 32)}`;
+
+    const resolved = path.resolve(this.cacheRoot, key);
+    const rootResolved = path.resolve(this.cacheRoot);
+    if (!resolved.startsWith(rootResolved + path.sep)) {
+      throw new Error("Invalid plugin cache path");
+    }
+    return resolved;
   }
 
   private refPath(srcDir: string): string {
@@ -44,12 +55,15 @@ export class PluginCache {
   }
 
   private shaDir(srcDir: string, sha: string): string {
-    return path.join(srcDir, sha);
+    const safeSha = sha.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const resolved = path.resolve(srcDir, safeSha);
+    if (!resolved.startsWith(path.resolve(srcDir) + path.sep)) {
+      throw new Error("Invalid plugin cache revision path");
+    }
+    return resolved;
   }
 
   async resolveSha(source: PluginSource): Promise<string> {
-    const srcDir = this.sourceDir(source);
-
     if (source.type === "github") {
       const repo = source.original.replace(/^github\.com\//, "").split("@")[0];
       const ref = source.ref || "HEAD";
@@ -82,7 +96,9 @@ export class PluginCache {
       const { stdout } = await execFileAsync("npm", ["view", spec, "version", "dist.integrity", "--json"], { timeout: 30000 });
       const metadata = JSON.parse(stdout) as { version?: string; dist?: { integrity?: string }; "dist.integrity"?: string };
       if (!metadata.version) throw new Error(`Could not resolve npm package ${spec}`);
-      return `npm-${metadata.version}-${metadata.dist?.integrity ?? metadata["dist.integrity"] ?? "unverified"}`;
+      const integrity = metadata.dist?.integrity ?? metadata["dist.integrity"] ?? "unverified";
+      const safeIntegrity = crypto.createHash("sha256").update(integrity).digest("hex").slice(0, 24);
+      return `npm-${metadata.version}-${safeIntegrity}`;
     }
 
     throw new Error(`Cannot resolve SHA for source type: ${source.type}`);
@@ -145,6 +161,7 @@ export class PluginCache {
           try {
             fs.renameSync(tmpDir, finalDest);
           } catch (error) {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
             if (!fs.existsSync(finalDest)) throw error;
             return { source: source.original, name: pluginName, sha: actualSha, root: finalDest };
           }
@@ -178,7 +195,7 @@ export class PluginCache {
         const filename = packed[0]?.filename;
         if (!filename) throw new Error(`npm did not produce an archive for ${spec}`);
         const archive = path.join(tmpDir, filename);
-        const actualSha = `npm-${packed[0]?.version ?? source.ref ?? "latest"}-${crypto.createHash("sha256").update(fs.readFileSync(archive)).digest("hex")}`;
+        const actualSha = source.resolvedSha || sha || `npm-${packed[0]?.version ?? source.ref ?? "latest"}-${crypto.createHash("sha256").update(fs.readFileSync(archive)).digest("hex").slice(0, 24)}`;
         const finalDest = this.shaDir(srcDir, actualSha);
         if (!fs.existsSync(finalDest)) {
           ensureDir(finalDest);
@@ -220,14 +237,6 @@ export class PluginCache {
           if (entry === "ref.json") continue;
           const shaDir = path.join(srcDir, entry);
           if (!fs.statSync(shaDir).isDirectory()) continue;
-          const refs: Record<string, string> = {};
-          if (fs.existsSync(this.refPath(srcDir))) {
-            try {
-              Object.assign(refs, JSON.parse(fs.readFileSync(this.refPath(srcDir), "utf8")));
-            } catch {
-              // ignore
-            }
-          }
           results.push({
             source: dir,
             name: entry,

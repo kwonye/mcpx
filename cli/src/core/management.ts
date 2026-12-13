@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { loadConfig, loadMergedConfig } from "./config.js";
 import { mutateConfig } from "./config-store.js";
-import { SecretsManager } from "./secrets.js";
+import { SecretsManager, switchSecretBackend } from "./secrets.js";
 import { addServer, updateServer, removeServer, setServerEnabled, setProjectServerEnabled, registerProject, unregisterProject } from "./registry.js";
 import { synchronizeClients } from "./sync.js";
 import { planSynchronization } from "./sync-plan.js";
@@ -51,14 +51,31 @@ export async function managementCommand(method: string, raw: unknown[]): Promise
   if (method === "sync") return syncManaged(z.tuple([z.array(string).optional()]).parse(raw)[0]);
   if (method === "sync.plan") return planSynchronization(z.tuple([z.array(string).optional()]).parse(raw)[0]);
   if (method === "server.add" || method === "server.update" || method === "server.command") {
-    const [name, spec, resolvedSecrets] = method === "server.command" ? (() => { const [command] = z.tuple([string]).parse(raw); const parsed = parseCliAddCommand(command); return [parsed.name, parsed.spec, undefined] as const; })() : z.tuple([string, serverSchema, z.record(z.string(), z.string()).optional()]).parse(raw);
+    const [name, spec, resolvedSecrets, force] = method === "server.command"
+      ? (() => {
+          const [command] = z.tuple([string]).parse(raw);
+          const parsed = parseCliAddCommand(command);
+          return [parsed.name, parsed.spec, undefined, parsed.force] as const;
+        })()
+      : z.tuple([string, serverSchema, z.record(z.string(), z.string()).optional(), z.boolean().optional()]).parse(raw);
     const secrets = new SecretsManager();
-    for (const [key, value] of Object.entries(resolvedSecrets ?? {})) secrets.setSecret(key, value);
-    const safe = protectServerSecrets(name, spec as UpstreamServerSpec, secrets);
-    await mutateConfig(config => { if (method === "server.update") updateServer(config, name, safe); else addServer(config, name, safe, true); });
+    for (const [key, value] of Object.entries(resolvedSecrets ?? {})) {
+      if (value) secrets.setSecret(key, value);
+    }
+    const finalSpec = method === "server.command"
+      ? protectServerSecrets(name, spec as UpstreamServerSpec, secrets)
+      : (spec as UpstreamServerSpec);
+    await mutateConfig(config => {
+      if (method === "server.update") updateServer(config, name, finalSpec);
+      else addServer(config, name, finalSpec, force ?? false);
+    });
     const summary = await syncManaged();
-    const probe = safe.transport === "http" ? await probeHttpAuthRequirement(safe, secrets) : undefined;
-    return { [method === "server.update" ? "updated" : "added"]: name, sync: summary, ...(probe?.authRequired ? { authRequired: true, authStatus: probe.status, oauthLikely: probe.oauthLikely, oauthSupport: probe.oauthSupport } : {}) };
+    const probe = finalSpec.transport === "http" ? await probeHttpAuthRequirement(finalSpec, secrets) : undefined;
+    return {
+      [method === "server.update" ? "updated" : "added"]: name,
+      sync: summary,
+      ...(probe?.authRequired ? { authRequired: true, authStatus: probe.status, oauthLikely: probe.oauthLikely, oauthSupport: probe.oauthSupport } : {})
+    };
   }
   if (method === "server.remove") {
     const [name] = z.tuple([string]).parse(raw);
@@ -74,7 +91,11 @@ export async function managementCommand(method: string, raw: unknown[]): Promise
   if (method === "project.enabled") {
     const [projectPath, name, enabled] = z.tuple([string, string, z.boolean()]).parse(raw);
     const result = await mutateConfig(config => setProjectServerEnabled(config, projectPath, name, enabled));
-    return { updated: name, enabled, ...result, sync: await syncManaged() };
+    return { projectPath, updated: name, enabled, ...result, sync: await syncManaged() };
+  }
+  if (method === "secrets.backend") {
+    const [backend] = z.tuple([z.enum(["file", "keychain"])]).parse(raw);
+    return switchSecretBackend(backend);
   }
   if (method === "project.add" || method === "project.remove") {
     const [projectPath, name] = z.tuple([string, string.optional()]).parse(raw);

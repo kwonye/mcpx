@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { APP_VERSION } from "../version.js";
 import { getUpdatesDir, getStagedVersionPath, ensureDir } from "./paths.js";
+
+const execFileAsync = promisify(execFile);
 
 export interface UpdateStatus {
   currentVersion: string;
@@ -18,8 +21,10 @@ export interface StagedUpdateInfo {
 }
 
 export function compareVersions(a: string, b: string): number {
-  const partsA = a.split(".").map(Number);
-  const partsB = b.split(".").map(Number);
+  const cleanA = a.replace(/^v/i, "").split("-")[0] ?? "";
+  const cleanB = b.replace(/^v/i, "").split("-")[0] ?? "";
+  const partsA = cleanA.split(".").map((p) => Number.parseInt(p, 10) || 0);
+  const partsB = cleanB.split(".").map((p) => Number.parseInt(p, 10) || 0);
 
   for (let i = 0; i < 3; i += 1) {
     const numA = partsA[i] ?? 0;
@@ -33,12 +38,12 @@ export function compareVersions(a: string, b: string): number {
 
 export async function checkForUpdates(): Promise<UpdateStatus> {
   try {
-    const output = execFileSync("npm", ["view", "@kwonye/mcpx", "version"], {
+    const { stdout } = await execFileAsync("npm", ["view", "@kwonye/mcpx", "version"], {
       encoding: "utf8",
-      stdio: ["pipe", "pipe", "pipe"]
-    }).trim();
+      timeout: 10_000
+    });
 
-    const latestVersion = output;
+    const latestVersion = stdout.trim();
     const updateAvailable = compareVersions(latestVersion, APP_VERSION) > 0;
 
     return {

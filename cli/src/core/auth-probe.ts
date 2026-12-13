@@ -1,6 +1,6 @@
 import type { HttpServerSpec } from "../types.js";
 import { SecretsManager } from "./secrets.js";
-import { probeOAuthSupport, type OAuthSupport } from "./oauth.js";
+import { probeOAuthSupport, isOAuthReference, type OAuthSupport } from "./oauth.js";
 import { mcpV2Headers, mcpV2Meta } from "./mcp-v2.js";
 
 const JSON_RPC_VERSION = "2.0";
@@ -47,6 +47,7 @@ function resolveHeaders(spec: HttpServerSpec, secrets: SecretsManager): Record<s
   };
 
   for (const [key, value] of Object.entries(spec.headers ?? {})) {
+    if (isOAuthReference(value)) continue;
     headers[key] = secrets.resolveMaybeSecret(value);
   }
 

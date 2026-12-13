@@ -9,8 +9,6 @@ import { captureTelemetryEvent, durationBucket } from "../core/telemetry.js";
 import { promptLine, type CommandContext } from "./shared.js";
 import { recordTelemetryOperationFailure } from "./telemetry-support.js";
 
-const PLUGIN_COMPONENTS = ["skills", "mcpServers"] as const;
-
 export function registerPlugin(program: Command, _ctx: CommandContext): void {
   const plugin = program.command("plugin").description("Manage plugins");
 
@@ -24,7 +22,8 @@ export function registerPlugin(program: Command, _ctx: CommandContext): void {
         process.stdout.write(JSON.stringify(info, null, 2) + "\n");
       } catch (e: any) {
         process.stderr.write(`Error: ${e.message}\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
     });
 
@@ -193,7 +192,7 @@ export function registerPlugin(program: Command, _ctx: CommandContext): void {
 
   plugin
     .command("approve <name> <component>")
-    .description("Approve a plugin component (hooks, mcpServers)")
+    .description("Approve a plugin component (mcpServers, skills)")
     .action(async (name: string, component: string) => {
       const { approvePluginComponent } = await import("../core/plugin-manager.js");
       try {
@@ -201,7 +200,8 @@ export function registerPlugin(program: Command, _ctx: CommandContext): void {
         process.stdout.write(`Approved ${component} for plugin ${name}\n`);
       } catch (e: any) {
         process.stderr.write(`Error: ${e.message}\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
     });
 
@@ -247,7 +247,8 @@ export function registerPlugin(program: Command, _ctx: CommandContext): void {
         process.stdout.write(`Plugin ${name} prepared\n`);
       } catch (e: any) {
         process.stderr.write(`Error: ${e.message}\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
     });
 
@@ -358,7 +359,8 @@ export function registerPlugin(program: Command, _ctx: CommandContext): void {
           const p = await getPluginStatus(name);
           if (!p) {
             process.stderr.write(`Error: Plugin ${name} not found\n`);
-            process.exit(1);
+            process.exitCode = 1;
+            return;
           }
           process.stdout.write(JSON.stringify(p, null, 2) + "\n");
         } else {
@@ -367,7 +369,8 @@ export function registerPlugin(program: Command, _ctx: CommandContext): void {
         }
       } catch (e: any) {
         process.stderr.write(`Error: ${e.message}\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
     });
 }

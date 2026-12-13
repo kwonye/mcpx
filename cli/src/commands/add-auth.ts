@@ -166,7 +166,7 @@ async function maybeConfigureStdioAuth(
   }
 
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    process.stdout.write(`Server "${serverName}" has plain-text env vars. Run \`mcpx auth set ${serverName} --env KEY=VALUE --value "<token>"\` to store them securely.\n`);
+    process.stdout.write(`Server "${serverName}" has plain-text env vars. Run \`mcpx auth set ${serverName} --env KEY --value "<token>"\` to store them securely.\n`);
     return;
   }
 

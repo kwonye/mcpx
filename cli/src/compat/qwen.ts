@@ -117,106 +117,49 @@ function parseQwenFlags(argv: string[]): ParsedQwenFlags {
  */
 function extractPositionalArgs(argv: string[]): string[] {
   const separatorIndex = argv.indexOf("--");
+  const flagRegion = separatorIndex === -1 ? argv : argv.slice(0, separatorIndex);
+  const afterSeparator = separatorIndex === -1 ? [] : argv.slice(separatorIndex + 1);
+  const positional: string[] = [];
+  let skipNext = false;
+  let foundCommand = false;
 
-  if (separatorIndex === -1) {
-    const positional: string[] = [];
-    let skipNext = false;
-    let foundCommand = false;
-
-    for (let i = 0; i < argv.length; i++) {
-      if (skipNext) {
-        skipNext = false;
-        continue;
-      }
-
-      const arg = argv[i];
-
-      // Skip known flags and their values
-      if (
-        arg === "--header" ||
-        arg === "-H" ||
-        arg === "--env" ||
-        arg === "-e" ||
-        arg === "--transport" ||
-        arg === "-t" ||
-        arg === "--scope" ||
-        arg === "-s" ||
-        arg === "--timeout" ||
-        arg === "--trust" ||
-        arg === "--include-tools" ||
-        arg === "--exclude-tools" ||
-        arg === "--description"
-      ) {
-        skipNext = true;
-        continue;
-      }
-
-      // Before finding the command, skip other long flags
-      if (!foundCommand && arg.startsWith("--") && !arg.includes("=")) {
-        continue;
-      }
-
-      // First non-flag positional after name is the command
-      // After that, include everything (including short flags like -m, -y)
-      if (!foundCommand && positional.length === 1) {
-        // This is the command
-        foundCommand = true;
-      }
-
-      positional.push(arg);
+  for (let i = 0; i < flagRegion.length; i++) {
+    if (skipNext) {
+      skipNext = false;
+      continue;
     }
 
-    return positional;
-  } else {
-    const beforeSeparator = argv.slice(0, separatorIndex);
-    const afterSeparator = argv.slice(separatorIndex + 1);
-
-    const positional: string[] = [];
-    let skipNext = false;
-    let foundCommand = false;
-
-    for (let i = 0; i < beforeSeparator.length; i++) {
-      if (skipNext) {
-        skipNext = false;
-        continue;
-      }
-
-      const arg = beforeSeparator[i];
-
-      if (
-        arg === "--header" ||
-        arg === "-H" ||
-        arg === "--env" ||
-        arg === "-e" ||
-        arg === "--transport" ||
-        arg === "-t" ||
-        arg === "--scope" ||
-        arg === "-s" ||
-        arg === "--timeout" ||
-        arg === "--trust" ||
-        arg === "--include-tools" ||
-        arg === "--exclude-tools" ||
-        arg === "--description"
-      ) {
-        skipNext = true;
-        continue;
-      }
-
-      // Skip other long flags before command
-      if (!foundCommand && arg.startsWith("--") && !arg.includes("=")) {
-        continue;
-      }
-
-      // First non-flag positional after name is the command
-      if (!foundCommand && positional.length === 1) {
-        foundCommand = true;
-      }
-
-      positional.push(arg);
+    const arg = flagRegion[i];
+    if (
+      arg === "--header" ||
+      arg === "-H" ||
+      arg === "--env" ||
+      arg === "-e" ||
+      arg === "--transport" ||
+      arg === "-t" ||
+      arg === "--scope" ||
+      arg === "-s" ||
+      arg === "--timeout" ||
+      arg === "--include-tools" ||
+      arg === "--exclude-tools" ||
+      arg === "--description"
+    ) {
+      skipNext = true;
+      continue;
     }
 
-    return [...positional, "--", ...afterSeparator];
+    if (!foundCommand && arg.startsWith("--") && !arg.includes("=")) {
+      continue;
+    }
+
+    if (!foundCommand && positional.length === 1) {
+      foundCommand = true;
+    }
+
+    positional.push(arg);
   }
+
+  return separatorIndex === -1 ? positional : [...positional, "--", ...afterSeparator];
 }
 
 /**
@@ -349,28 +292,18 @@ export function parseQwenArgs(argv: string[]): QwenParseResult {
       };
     }
 
-    const normalized: string[] = [name!, command!];
+    const normalized: string[] = [name!];
 
-    // Add command args (before separator, after name and command)
-    const commandArgs = beforeSeparator.slice(2);
-    if (commandArgs.length > 0) {
-      normalized.push(...commandArgs);
-    }
-
-    // Add args after separator
-    if (afterSeparator.length > 0) {
-      normalized.push("--", ...afterSeparator);
-    }
-
-    // Add env vars
     for (const envVar of flags.envVars) {
       normalized.push("--env", envVar);
     }
 
-    // Add headers (if any - unusual for stdio but allow passthrough, converted)
     for (const header of convertedHeaders) {
       normalized.push("--header", header);
     }
+
+    const commandArgs = beforeSeparator.slice(2);
+    normalized.push("--", command!, ...commandArgs, ...afterSeparator);
 
     return { normalizedArgs: normalized };
   }

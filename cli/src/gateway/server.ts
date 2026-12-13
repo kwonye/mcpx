@@ -70,6 +70,8 @@ interface UpstreamConnection {
 interface UpstreamConnectionEntry {
   fingerprint: string;
   promise: Promise<UpstreamConnection>;
+  lastUsedAt: number;
+  passthrough: boolean;
 }
 
 interface GatewayRuntimeState {
@@ -400,16 +402,19 @@ export async function getUpstreamTokenCounts(
 
   const results: Record<string, UpstreamTokenCount> = {};
   const upstreams = listUpstreams(config);
+  const CONCURRENCY = 6;
+  let nextIndex = 0;
 
-  for (const upstream of upstreams) {
+  async function processUpstream(upstream: UpstreamServerRuntime): Promise<void> {
     const fingerprint = specFingerprint(upstream.spec, secrets);
-    const cached = runtime.tokenCache.get(diagnosticKey(upstream.name));
+    const key = diagnosticKey(upstream.name);
+    const cached = runtime.tokenCache!.get(key);
     if (cached?.fingerprint === fingerprint) {
-      const runtimeErr = runtime.upstreamErrors?.get(diagnosticKey(upstream.name));
+      const runtimeErr = runtime.upstreamErrors?.get(key);
       results[upstream.name] = runtimeErr
         ? { ...cached.count, runtimeError: runtimeErr.message, runtimeErrorCode: runtimeErr.code }
         : cached.count;
-      continue;
+      return;
     }
 
     let toolsCount = 0;
@@ -422,31 +427,28 @@ export async function getUpstreamTokenCounts(
       errors.push({ label, message, code: error instanceof UpstreamError ? error.code : undefined });
     }
 
-    try {
-      const toolsResult = await callUpstream(upstream, "tools/list", {}, "token-tools", secrets, runtime) as { tools?: Array<unknown> };
-      if (toolsResult && toolsResult.tools) {
-        toolsCount = Math.ceil(JSON.stringify(toolsResult.tools).length / 4);
-      }
-    } catch (error) {
-      recordError("tools/list", error);
+    const [toolsRes, resourcesRes, promptsRes] = await Promise.allSettled([
+      callUpstream(upstream, "tools/list", {}, "token-tools", secrets, runtime) as Promise<{ tools?: Array<unknown> }>,
+      callUpstream(upstream, "resources/list", {}, "token-resources", secrets, runtime) as Promise<{ resources?: Array<unknown> }>,
+      callUpstream(upstream, "prompts/list", {}, "token-prompts", secrets, runtime) as Promise<{ prompts?: Array<unknown> }>
+    ]);
+
+    if (toolsRes.status === "fulfilled") {
+      if (toolsRes.value?.tools) toolsCount = Math.ceil(JSON.stringify(toolsRes.value.tools).length / 4);
+    } else {
+      recordError("tools/list", toolsRes.reason);
     }
 
-    try {
-      const resourcesResult = await callUpstream(upstream, "resources/list", {}, "token-resources", secrets, runtime) as { resources?: Array<unknown> };
-      if (resourcesResult && resourcesResult.resources) {
-        resourcesCount = Math.ceil(JSON.stringify(resourcesResult.resources).length / 4);
-      }
-    } catch (error) {
-      recordError("resources/list", error);
+    if (resourcesRes.status === "fulfilled") {
+      if (resourcesRes.value?.resources) resourcesCount = Math.ceil(JSON.stringify(resourcesRes.value.resources).length / 4);
+    } else {
+      recordError("resources/list", resourcesRes.reason);
     }
 
-    try {
-      const promptsResult = await callUpstream(upstream, "prompts/list", {}, "token-prompts", secrets, runtime) as { prompts?: Array<unknown> };
-      if (promptsResult && promptsResult.prompts) {
-        promptsCount = Math.ceil(JSON.stringify(promptsResult.prompts).length / 4);
-      }
-    } catch (error) {
-      recordError("prompts/list", error);
+    if (promptsRes.status === "fulfilled") {
+      if (promptsRes.value?.prompts) promptsCount = Math.ceil(JSON.stringify(promptsRes.value.prompts).length / 4);
+    } else {
+      recordError("prompts/list", promptsRes.reason);
     }
 
     const total = toolsCount + resourcesCount + promptsCount;
@@ -460,11 +462,19 @@ export async function getUpstreamTokenCounts(
     };
 
     if (errors.length === 0) {
-      runtime.tokenCache.set(diagnosticKey(upstream.name), { fingerprint, count: countObj });
+      runtime.tokenCache!.set(key, { fingerprint, count: countObj });
     }
-    const runtimeErr = runtime.upstreamErrors?.get(diagnosticKey(upstream.name));
+    const runtimeErr = runtime.upstreamErrors?.get(key);
     results[upstream.name] = runtimeErr ? { ...countObj, runtimeError: runtimeErr.message, runtimeErrorCode: runtimeErr.code } : countObj;
   }
+
+  const workers = Array.from({ length: Math.min(CONCURRENCY, upstreams.length) }, async () => {
+    while (nextIndex < upstreams.length) {
+      const idx = nextIndex++;
+      await processUpstream(upstreams[idx]);
+    }
+  });
+  await Promise.all(workers);
 
   return results;
 }
@@ -605,18 +615,52 @@ async function closeUpstreamConnection(entry: UpstreamConnectionEntry): Promise<
   }
 }
 
+const PASSTHROUGH_IDLE_TTL_MS = 15 * 60 * 1000;
+const MAX_PASSTHROUGH_CONNECTIONS = 64;
+
+async function evictIdlePassthroughConnections(runtime: GatewayRuntimeState): Promise<void> {
+  const now = Date.now();
+  const passthroughEntries: Array<[string, UpstreamConnectionEntry]> = [];
+  for (const [key, entry] of runtime.upstreamConnections.entries()) {
+    if (!entry.passthrough) continue;
+    if (now - entry.lastUsedAt > PASSTHROUGH_IDLE_TTL_MS) {
+      runtime.upstreamConnections.delete(key);
+      runtime.tokenCache?.delete(key);
+      runtime.upstreamErrors?.delete(key);
+      runtime.lastWwwAuthenticate?.delete(key);
+      await closeUpstreamConnection(entry);
+    } else {
+      passthroughEntries.push([key, entry]);
+    }
+  }
+  if (passthroughEntries.length > MAX_PASSTHROUGH_CONNECTIONS) {
+    passthroughEntries.sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt);
+    const overflow = passthroughEntries.length - MAX_PASSTHROUGH_CONNECTIONS;
+    for (let i = 0; i < overflow; i++) {
+      const [key, entry] = passthroughEntries[i];
+      runtime.upstreamConnections.delete(key);
+      runtime.tokenCache?.delete(key);
+      runtime.upstreamErrors?.delete(key);
+      runtime.lastWwwAuthenticate?.delete(key);
+      await closeUpstreamConnection(entry);
+    }
+  }
+}
+
 async function reconcileUpstreamConnections(config: McpxConfig, secrets: SecretsManager, runtime: GatewayRuntimeState): Promise<void> {
-  const activeSpecs = new Map(
-    Object.entries(config.servers)
-      .filter(([, spec]) => isServerEnabled(spec))
-      .map(([name, spec]) => [name, specFingerprint(spec, secrets)])
-  );
+  if (runtime.upstreamConnections.size === 0) return;
+  await evictIdlePassthroughConnections(runtime);
 
   const staleKeys: string[] = [];
+  const fingerprints = new Map<string, string | null>();
   for (const [key, entry] of runtime.upstreamConnections.entries()) {
-    // Cache keys may have a ':passthrough' suffix; extract the upstream name before the first ':'
     const upstreamName = key.includes(":") ? key.slice(0, key.indexOf(":")) : key;
-    const expectedFingerprint = activeSpecs.get(upstreamName);
+    let expectedFingerprint = fingerprints.get(upstreamName);
+    if (expectedFingerprint === undefined) {
+      const spec = config.servers[upstreamName];
+      expectedFingerprint = spec && isServerEnabled(spec) ? specFingerprint(spec, secrets) : null;
+      fingerprints.set(upstreamName, expectedFingerprint);
+    }
     if (!expectedFingerprint || expectedFingerprint !== entry.fingerprint) {
       staleKeys.push(key);
     }
@@ -624,9 +668,7 @@ async function reconcileUpstreamConnections(config: McpxConfig, secrets: Secrets
 
   for (const key of staleKeys) {
     const entry = runtime.upstreamConnections.get(key);
-    if (!entry) {
-      continue;
-    }
+    if (!entry) continue;
     runtime.upstreamConnections.delete(key);
     await closeUpstreamConnection(entry);
   }
@@ -660,6 +702,7 @@ async function getUpstreamConnection(
     const existing = runtime.upstreamConnections.get(cacheKey);
     if (existing) {
       if (existing.fingerprint === fingerprint) {
+        existing.lastUsedAt = Date.now();
         return existing.promise;
       }
       runtime.upstreamConnections.delete(cacheKey);
@@ -708,7 +751,12 @@ async function getUpstreamConnection(
     return { fingerprint, client, transport, limiter: new WorkLimiter() };
   })();
 
-  runtime.upstreamConnections.set(cacheKey, { fingerprint, promise });
+  runtime.upstreamConnections.set(cacheKey, {
+    fingerprint,
+    promise,
+    lastUsedAt: Date.now(),
+    passthrough: Boolean(passthroughAuthorizationHeader)
+  });
 
   try {
     return await promise;
@@ -766,8 +814,11 @@ async function callUpstreamOnce(
     throw new Error(`Unsupported method: ${method}`);
     });
   } catch (error) {
-    // Invalidate connection on any error so the next call reconnects cleanly.
-    await invalidateUpstreamConnection(upstream.name, passthroughAuthorizationHeader, runtime);
+    const isClientCancel = (error as { name?: string })?.name === "AbortError" && requestScope.getStore()?.signal?.aborted;
+    const isJsonRpcAppError = error instanceof ProtocolError && error.code !== -32001;
+    if (!isClientCancel && !isJsonRpcAppError) {
+      await invalidateUpstreamConnection(upstream.name, passthroughAuthorizationHeader, runtime);
+    }
 
     // HTTP-specific: retry once with a refreshed OAuth token on 401/403.
     if (
@@ -824,19 +875,18 @@ async function handleListTools(
   secrets: SecretsManager,
   runtime: GatewayRuntimeState,
   upstreamFilter?: string,
-  clientAuthorizationHeader?: string
+  clientAuthorizationHeader?: string,
+  forwardedParams: Record<string, unknown> = {}
 ): Promise<unknown> {
-  const tools: Record<string, unknown>[] = [];
-  const flattenedUpstream = listUpstreams(config, upstreamFilter).length === 1;
-  const flattenNames = Boolean(flattenedUpstream);
   const upstreams = listUpstreams(config, upstreamFilter);
-
-  for (const upstream of upstreams) {
+  const flattenNames = upstreams.length === 1;
+  const perUpstream = await Promise.all(upstreams.map(async (upstream) => {
+    const key = diagnosticKey(upstream.name);
     try {
       const result = (await callUpstream(
         upstream,
         "tools/list",
-        {},
+        forwardedParams,
         `list-tools-${upstream.name}`,
         secrets,
         runtime,
@@ -845,31 +895,34 @@ async function handleListTools(
       if (!runtime.tokenCache) {
         runtime.tokenCache = new Map();
       }
-      const cached = runtime.tokenCache.get(diagnosticKey(upstream.name));
-      const existing = cached?.fingerprint === specFingerprint(upstream.spec, secrets) ? cached.count : { tools: 0, resources: 0, prompts: 0, total: 0 };
+      const fp = specFingerprint(upstream.spec, secrets);
+      const cached = runtime.tokenCache.get(key);
+      const existing = cached?.fingerprint === fp ? cached.count : { tools: 0, resources: 0, prompts: 0, total: 0 };
       existing.tools = Math.ceil(JSON.stringify(result.tools ?? []).length / 4);
       existing.total = existing.tools + existing.resources + existing.prompts;
       delete existing.error;
-      runtime.tokenCache.set(diagnosticKey(upstream.name), { fingerprint: specFingerprint(upstream.spec, secrets), count: existing });
+      runtime.tokenCache.set(key, { fingerprint: fp, count: existing });
+      runtime.upstreamErrors?.delete(key);
 
-      for (const tool of result.tools ?? []) {
+      return (result.tools ?? []).map((tool) => {
         const name = typeof tool.name === "string" ? tool.name : "tool";
-        tools.push({
+        return {
           ...tool,
           ...(tool._meta ? { _meta: gatewayUiMetadata(tool._meta, upstream.name, flattenNames) } : {}),
           name: flattenNames ? name : `${upstream.name}.${name}`
-        });
-      }
+        };
+      });
     } catch (error) {
       if (upstreams.length === 1) {
         throw error;
       }
-
       const code = error instanceof UpstreamError ? error.code : "upstream_error";
-      runtime.upstreamErrors?.set(diagnosticKey(upstream.name), { code, message: error instanceof Error ? error.message : String(error) });
+      runtime.upstreamErrors?.set(key, { code, message: error instanceof Error ? error.message : String(error) });
+      return [];
     }
-  }
+  }));
 
+  const tools = perUpstream.flat();
   const failedUpstreams = upstreams
     .filter((u) => runtime.upstreamErrors?.has(diagnosticKey(u.name)))
     .map((u) => ({ name: u.name, ...runtime.upstreamErrors!.get(diagnosticKey(u.name))! }));
@@ -886,19 +939,18 @@ async function handleListResources(
   secrets: SecretsManager,
   runtime: GatewayRuntimeState,
   upstreamFilter?: string,
-  clientAuthorizationHeader?: string
+  clientAuthorizationHeader?: string,
+  forwardedParams: Record<string, unknown> = {}
 ): Promise<unknown> {
-  const resources: Record<string, unknown>[] = [];
-  const flattenedUpstream = listUpstreams(config, upstreamFilter).length === 1;
-  const flattenNames = Boolean(flattenedUpstream);
   const upstreams = listUpstreams(config, upstreamFilter);
-
-  for (const upstream of upstreams) {
+  const flattenNames = upstreams.length === 1;
+  const perUpstream = await Promise.all(upstreams.map(async (upstream) => {
+    const key = diagnosticKey(upstream.name);
     try {
       const result = (await callUpstream(
         upstream,
         "resources/list",
-        {},
+        forwardedParams,
         `list-resources-${upstream.name}`,
         secrets,
         runtime,
@@ -909,32 +961,35 @@ async function handleListResources(
       if (!runtime.tokenCache) {
         runtime.tokenCache = new Map();
       }
-      const cached = runtime.tokenCache.get(diagnosticKey(upstream.name));
-      const existing = cached?.fingerprint === specFingerprint(upstream.spec, secrets) ? cached.count : { tools: 0, resources: 0, prompts: 0, total: 0 };
+      const fp = specFingerprint(upstream.spec, secrets);
+      const cached = runtime.tokenCache.get(key);
+      const existing = cached?.fingerprint === fp ? cached.count : { tools: 0, resources: 0, prompts: 0, total: 0 };
       existing.resources = Math.ceil(JSON.stringify(result.resources ?? []).length / 4);
       existing.total = existing.tools + existing.resources + existing.prompts;
       delete existing.error;
-      runtime.tokenCache.set(diagnosticKey(upstream.name), { fingerprint: specFingerprint(upstream.spec, secrets), count: existing });
+      runtime.tokenCache.set(key, { fingerprint: fp, count: existing });
+      runtime.upstreamErrors?.delete(key);
 
-      for (const resource of result.resources ?? []) {
+      return (result.resources ?? []).map((resource) => {
         const originalUri = typeof resource.uri === "string" ? resource.uri : "";
         const originalName = typeof resource.name === "string" ? resource.name : originalUri;
-        resources.push({
+        return {
           ...resource,
           name: flattenNames ? originalName : `${upstream.name}.${originalName}`,
           uri: flattenNames ? originalUri : gatewayResourceUri(upstream.name, originalUri)
-        });
-      }
+        };
+      });
     } catch (error) {
       if (upstreams.length === 1) {
         throw error;
       }
-
       const code = error instanceof UpstreamError ? error.code : "upstream_error";
-      runtime.upstreamErrors?.set(diagnosticKey(upstream.name), { code, message: error instanceof Error ? error.message : String(error) });
+      runtime.upstreamErrors?.set(key, { code, message: error instanceof Error ? error.message : String(error) });
+      return [];
     }
-  }
+  }));
 
+  const resources = perUpstream.flat();
   const failedUpstreams = upstreams
     .filter((u) => runtime.upstreamErrors?.has(diagnosticKey(u.name)))
     .map((u) => ({ name: u.name, ...runtime.upstreamErrors!.get(diagnosticKey(u.name))! }));
@@ -951,19 +1006,18 @@ async function handleListPrompts(
   secrets: SecretsManager,
   runtime: GatewayRuntimeState,
   upstreamFilter?: string,
-  clientAuthorizationHeader?: string
+  clientAuthorizationHeader?: string,
+  forwardedParams: Record<string, unknown> = {}
 ): Promise<unknown> {
-  const prompts: Record<string, unknown>[] = [];
-  const flattenedUpstream = listUpstreams(config, upstreamFilter).length === 1;
-  const flattenNames = Boolean(flattenedUpstream);
   const upstreams = listUpstreams(config, upstreamFilter);
-
-  for (const upstream of upstreams) {
+  const flattenNames = upstreams.length === 1;
+  const perUpstream = await Promise.all(upstreams.map(async (upstream) => {
+    const key = diagnosticKey(upstream.name);
     try {
       const result = (await callUpstream(
         upstream,
         "prompts/list",
-        {},
+        forwardedParams,
         `list-prompts-${upstream.name}`,
         secrets,
         runtime,
@@ -974,30 +1028,33 @@ async function handleListPrompts(
       if (!runtime.tokenCache) {
         runtime.tokenCache = new Map();
       }
-      const cached = runtime.tokenCache.get(diagnosticKey(upstream.name));
-      const existing = cached?.fingerprint === specFingerprint(upstream.spec, secrets) ? cached.count : { tools: 0, resources: 0, prompts: 0, total: 0 };
+      const fp = specFingerprint(upstream.spec, secrets);
+      const cached = runtime.tokenCache.get(key);
+      const existing = cached?.fingerprint === fp ? cached.count : { tools: 0, resources: 0, prompts: 0, total: 0 };
       existing.prompts = Math.ceil(JSON.stringify(result.prompts ?? []).length / 4);
       existing.total = existing.tools + existing.resources + existing.prompts;
       delete existing.error;
-      runtime.tokenCache.set(diagnosticKey(upstream.name), { fingerprint: specFingerprint(upstream.spec, secrets), count: existing });
+      runtime.tokenCache.set(key, { fingerprint: fp, count: existing });
+      runtime.upstreamErrors?.delete(key);
 
-      for (const prompt of result.prompts ?? []) {
+      return (result.prompts ?? []).map((prompt) => {
         const name = typeof prompt.name === "string" ? prompt.name : "prompt";
-        prompts.push({
+        return {
           ...prompt,
           name: flattenNames ? name : `${upstream.name}.${name}`
-        });
-      }
+        };
+      });
     } catch (error) {
       if (upstreams.length === 1) {
         throw error;
       }
-
       const code = error instanceof UpstreamError ? error.code : "upstream_error";
-      runtime.upstreamErrors?.set(diagnosticKey(upstream.name), { code, message: error instanceof Error ? error.message : String(error) });
+      runtime.upstreamErrors?.set(key, { code, message: error instanceof Error ? error.message : String(error) });
+      return [];
     }
-  }
+  }));
 
+  const prompts = perUpstream.flat();
   const failedUpstreams = upstreams
     .filter((u) => runtime.upstreamErrors?.has(diagnosticKey(u.name)))
     .map((u) => ({ name: u.name, ...runtime.upstreamErrors!.get(diagnosticKey(u.name))! }));
@@ -1144,7 +1201,13 @@ async function routeNamespacedCall(
   }
 }
 
-function getClientAuthorizationFromWebRequest(request: Request | undefined, expectedToken: string): string | undefined {
+function getClientAuthorizationFromWebRequest(
+  request: Request | undefined,
+  expectedToken: string,
+  config: McpxConfig,
+  secrets: SecretsManager,
+  resolvedConsumer?: { id: string; projectPath?: string } | null
+): string | undefined {
   const authHeader = request?.headers.get("authorization");
   if (!authHeader) {
     return undefined;
@@ -1155,7 +1218,8 @@ function getClientAuthorizationFromWebRequest(request: Request | undefined, expe
     return undefined;
   }
 
-  if (resolveConsumer(loadMergedConfig(), token)) return undefined;
+  const consumer = resolvedConsumer !== undefined ? resolvedConsumer : (token ? resolveConsumer(config, token, secrets) : null);
+  if (consumer) return undefined;
   return authHeader;
 }
 
@@ -1165,11 +1229,14 @@ async function prepareGatewayRequest(
   runtime: GatewayRuntimeState,
   secrets: SecretsManager,
   upstreamFilter: string | undefined
-): Promise<{ config: McpxConfig; clientAuthorizationHeader?: string }> {
+): Promise<{ config: McpxConfig; clientAuthorizationHeader?: string; consumerProjectPath?: string }> {
   const fullConfig = loadMergedConfig();
   await reconcileUpstreamConnections(fullConfig, secrets, runtime);
-  const auth = request?.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-  const consumer = resolveConsumer(fullConfig, auth, secrets);
+  const authHeader = request?.headers.get("authorization");
+  const [scheme, token] = authHeader ? authHeader.split(" ") : [undefined, undefined];
+  const consumer = scheme === "Bearer" && token && !tokensMatch(token, expectedToken)
+    ? resolveConsumer(fullConfig, token, secrets)
+    : null;
   const config = { ...fullConfig, servers: Object.fromEntries(Object.entries(fullConfig.servers).filter(([name, spec]) => {
     if (spec.scope && spec.scope !== consumer?.projectPath) return false;
     const disabled = consumer?.projectPath ? Object.values(fullConfig.projects ?? {}).find(project => project.path === consumer.projectPath)?.disabledServers : undefined;
@@ -1180,7 +1247,8 @@ async function prepareGatewayRequest(
   }
   return {
     config,
-    clientAuthorizationHeader: getClientAuthorizationFromWebRequest(request, expectedToken)
+    clientAuthorizationHeader: getClientAuthorizationFromWebRequest(request, expectedToken, fullConfig, secrets, consumer),
+    consumerProjectPath: consumer?.projectPath
   };
 }
 
@@ -1230,8 +1298,6 @@ function createGatewayMcpHandler(
     async (context) => {
       const requestUrl = new URL(context.requestInfo?.url ?? "http://127.0.0.1/mcp");
       const upstreamFilter = getRequestedUpstream(requestUrl);
-      const request = context.requestInfo;
-      const clientAuthorizationHeader = getClientAuthorizationFromWebRequest(request, options.expectedToken);
       const server = new Server(
         { name: "mcpx", version: SERVER_VERSION },
         {
@@ -1245,9 +1311,16 @@ function createGatewayMcpHandler(
         }
       );
 
-      const recordSuccessOrFailure = async <T>(method: string, meta: Record<string, unknown> | undefined, work: () => Promise<T>): Promise<T> => {
+      const recordSuccessOrFailure = async <T>(
+        method: string,
+        req: Request | undefined,
+        meta: Record<string, unknown> | undefined,
+        work: (prepared: { config: McpxConfig; clientAuthorizationHeader?: string; consumerProjectPath?: string }) => Promise<T>
+      ): Promise<T> => {
+        const prepared = await prepareGatewayRequest(req, options.expectedToken, runtime, options.secrets, upstreamFilter);
+        const identity = prepared.clientAuthorizationHeader ? passthroughCacheSuffix(prepared.clientAuthorizationHeader) : undefined;
         try {
-          const result = await requestScope.run({ signal: request?.signal, meta, identity: clientAuthorizationHeader ? passthroughCacheSuffix(clientAuthorizationHeader) : undefined }, work);
+          const result = await requestScope.run({ signal: req?.signal, meta, identity }, () => work(prepared));
           recordGatewayCall(runtime, method, null);
           return result;
         } catch (error) {
@@ -1264,50 +1337,52 @@ function createGatewayMcpHandler(
         }
       };
 
-      const skillProject = () => resolveConsumer(loadMergedConfig(), request?.headers.get("authorization")?.replace(/^Bearer /, "") ?? "", options.secrets)?.projectPath;
-      server.setRequestHandler("skills/list", { params: z.object({ cursor: z.string().optional() }).passthrough(), result: z.object({ skills: z.array(z.unknown()) }).passthrough() }, async params => listServedSkills(loadMergedConfig(), skillProject(), params.cursor));
-      server.setRequestHandler("skills/get", { params: z.object({ uri: z.string() }).passthrough(), result: z.object({ skill: z.unknown() }).passthrough() }, async params => {
-        try { return getServedSkill(loadMergedConfig(), params.uri, skillProject()); }
-        catch { throw new ProtocolError(-32602, "Unknown skill URI"); }
-      });
-      server.setRequestHandler("tools/list", async (_request, _context) => {
-        return recordSuccessOrFailure("tools/list", { ..._context.mcpReq._meta, ..._context.mcpReq.envelope }, async () => {
-          const { config } = await prepareGatewayRequest(request, options.expectedToken, runtime, options.secrets, upstreamFilter);
-          return handleListTools(config, options.secrets, runtime, upstreamFilter, clientAuthorizationHeader);
-        }) as Promise<any>;
-      });
-      server.setRequestHandler("resources/list", async (_request, _context) => {
-        return recordSuccessOrFailure("resources/list", { ..._context.mcpReq._meta, ..._context.mcpReq.envelope }, async () => {
-          const { config } = await prepareGatewayRequest(request, options.expectedToken, runtime, options.secrets, upstreamFilter);
-          return handleListResources(config, options.secrets, runtime, upstreamFilter, clientAuthorizationHeader);
-        }) as Promise<any>;
-      });
-      server.setRequestHandler("prompts/list", async (_request, _context) => {
-        return recordSuccessOrFailure("prompts/list", { ..._context.mcpReq._meta, ..._context.mcpReq.envelope }, async () => {
-          const { config } = await prepareGatewayRequest(request, options.expectedToken, runtime, options.secrets, upstreamFilter);
-          return handleListPrompts(config, options.secrets, runtime, upstreamFilter, clientAuthorizationHeader);
-        }) as Promise<any>;
-      });
-      server.setRequestHandler("tools/call", async (request, context) => {
-        return recordSuccessOrFailure("tools/call", { ...context.mcpReq._meta, ...context.mcpReq.envelope }, async () => {
-          const { config } = await prepareGatewayRequest(context.http?.req, options.expectedToken, runtime, options.secrets, upstreamFilter);
-          return routeGatewayCall(config, "tools/call", forwardedMcpParams(request.params as Record<string, unknown> | undefined, context), options.secrets, runtime, upstreamFilter, clientAuthorizationHeader) as Promise<any>;
+      const reqFromContext = (ctx: { http?: { req?: Request } }) => ctx.http?.req ?? context.requestInfo;
+
+      server.setRequestHandler("skills/list", { params: z.object({ cursor: z.string().optional() }).passthrough(), result: z.object({ skills: z.array(z.unknown()) }).passthrough() }, async (params, ctx) => {
+        return recordSuccessOrFailure("skills/list", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, consumerProjectPath }) => {
+          try { return listServedSkills(config, consumerProjectPath, params.cursor); }
+          catch { throw new ProtocolError(-32602, "Invalid skills cursor"); }
         });
       });
-      server.setRequestHandler("resources/read", async (request, context) => {
-        return recordSuccessOrFailure("resources/read", { ...context.mcpReq._meta, ...context.mcpReq.envelope }, async () => {
-          const { config } = await prepareGatewayRequest(context.http?.req, options.expectedToken, runtime, options.secrets, upstreamFilter);
-          if (String(request.params.uri).startsWith("skill://mcpx/")) {
-            try { return readServedSkill(config, String(request.params.uri), skillProject()); }
+      server.setRequestHandler("skills/get", { params: z.object({ uri: z.string() }).passthrough(), result: z.object({ skill: z.unknown() }).passthrough() }, async (params, ctx) => {
+        return recordSuccessOrFailure("skills/get", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, consumerProjectPath }) => {
+          try { return getServedSkill(config, params.uri, consumerProjectPath); }
+          catch { throw new ProtocolError(-32602, "Unknown skill URI"); }
+        });
+      });
+      server.setRequestHandler("tools/list", async (req, ctx) => {
+        return recordSuccessOrFailure("tools/list", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, clientAuthorizationHeader }) => {
+          return handleListTools(config, options.secrets, runtime, upstreamFilter, clientAuthorizationHeader, forwardedMcpParams(req.params as Record<string, unknown> | undefined, ctx));
+        }) as Promise<any>;
+      });
+      server.setRequestHandler("resources/list", async (req, ctx) => {
+        return recordSuccessOrFailure("resources/list", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, clientAuthorizationHeader }) => {
+          return handleListResources(config, options.secrets, runtime, upstreamFilter, clientAuthorizationHeader, forwardedMcpParams(req.params as Record<string, unknown> | undefined, ctx));
+        }) as Promise<any>;
+      });
+      server.setRequestHandler("prompts/list", async (req, ctx) => {
+        return recordSuccessOrFailure("prompts/list", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, clientAuthorizationHeader }) => {
+          return handleListPrompts(config, options.secrets, runtime, upstreamFilter, clientAuthorizationHeader, forwardedMcpParams(req.params as Record<string, unknown> | undefined, ctx));
+        }) as Promise<any>;
+      });
+      server.setRequestHandler("tools/call", async (req, ctx) => {
+        return recordSuccessOrFailure("tools/call", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, clientAuthorizationHeader }) => {
+          return routeGatewayCall(config, "tools/call", forwardedMcpParams(req.params as Record<string, unknown> | undefined, ctx), options.secrets, runtime, upstreamFilter, clientAuthorizationHeader) as Promise<any>;
+        });
+      });
+      server.setRequestHandler("resources/read", async (req, ctx) => {
+        return recordSuccessOrFailure("resources/read", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, clientAuthorizationHeader, consumerProjectPath }) => {
+          if (String(req.params.uri).startsWith("skill://mcpx/")) {
+            try { return readServedSkill(config, String(req.params.uri), consumerProjectPath); }
             catch { throw new ProtocolError(-32602, "Unknown skill resource"); }
           }
-          return routeGatewayCall(config, "resources/read", forwardedMcpParams(request.params as Record<string, unknown> | undefined, context), options.secrets, runtime, upstreamFilter, clientAuthorizationHeader) as Promise<any>;
+          return routeGatewayCall(config, "resources/read", forwardedMcpParams(req.params as Record<string, unknown> | undefined, ctx), options.secrets, runtime, upstreamFilter, clientAuthorizationHeader) as Promise<any>;
         });
       });
-      server.setRequestHandler("prompts/get", async (request, context) => {
-        return recordSuccessOrFailure("prompts/get", { ...context.mcpReq._meta, ...context.mcpReq.envelope }, async () => {
-          const { config } = await prepareGatewayRequest(context.http?.req, options.expectedToken, runtime, options.secrets, upstreamFilter);
-          return routeGatewayCall(config, "prompts/get", forwardedMcpParams(request.params as Record<string, unknown> | undefined, context), options.secrets, runtime, upstreamFilter, clientAuthorizationHeader) as Promise<any>;
+      server.setRequestHandler("prompts/get", async (req, ctx) => {
+        return recordSuccessOrFailure("prompts/get", reqFromContext(ctx), { ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }, async ({ config, clientAuthorizationHeader }) => {
+          return routeGatewayCall(config, "prompts/get", forwardedMcpParams(req.params as Record<string, unknown> | undefined, ctx), options.secrets, runtime, upstreamFilter, clientAuthorizationHeader) as Promise<any>;
         });
       });
 
@@ -1482,6 +1557,27 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   const handleMcpRequest = async (request: http.IncomingMessage, response: http.ServerResponse, requestUrl: URL): Promise<void> => {
     const webRequest = await toWebRequest(request);
     const webResponse = await mcpHandler.fetch(webRequest);
+    const contentType = webResponse.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType.includes("text/event-stream") && webResponse.body) {
+      response.statusCode = webResponse.status;
+      for (const [name, value] of webResponse.headers) {
+        if (name.toLowerCase() === "content-length") continue;
+        response.setHeader(name, value);
+      }
+      const reader = webResponse.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) response.write(value);
+        }
+      } finally {
+        reader.releaseLock();
+        response.end();
+      }
+      return;
+    }
+
     const body = await webResponse.text();
     let statusCode = webResponse.status;
     let authChallenge: string | undefined;
@@ -1514,9 +1610,16 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   };
 
   const server = http.createServer(async (request, response) => {
-    let requestUrl = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`);
+    let requestUrl: URL;
     try {
       requestUrl = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`);
+    } catch {
+      response.statusCode = 400;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(makeError(null, -32600, "Invalid request URL.")));
+      return;
+    }
+    try {
       const origin = request.headers.origin;
       if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin)) { response.writeHead(403); response.end("Forbidden origin"); return; }
       if (debug) {

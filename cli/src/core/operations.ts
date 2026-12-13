@@ -3,8 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { z } from "zod";
-import TOML from "@iarna/toml";
-import YAML from "yaml";
+import { inferDocumentFormat, parseNativeDocument, stringifyNativeDocument } from "./native-document.js";
 import { getConfigPath } from "./paths.js";
 import { getStateRoot } from "./paths.js";
 import { SecretsManager } from "./secrets.js";
@@ -28,8 +27,19 @@ const snapshotSchema = z.object({ kind: z.enum(["missing", "file", "directory", 
 export type FileSnapshot = z.infer<typeof snapshotSchema>;
 export interface PlannedWrite { path: string; before: FileSnapshot; after: FileSnapshot }
 const writesSchema = z.array(z.object({ path: z.string(), before: snapshotSchema, after: snapshotSchema }));
+const MAX_OPERATIONS = 50;
 function root() { return path.join(getStateRoot(), "mcpx", "operations"); }
 function operationPath(id: string) { return path.join(root(), `${z.uuid().parse(id)}.json`); }
+function snapshotBackupPath(id: string) { return path.join(root(), "snapshots", `${z.uuid().parse(id)}.json`); }
+function pruneOldOperations(): void {
+  const all = listOperations();
+  if (all.length <= MAX_OPERATIONS) return;
+  for (const old of all.slice(MAX_OPERATIONS)) {
+    if (old.phase === "prepared" || old.phase === "applying") continue;
+    try { fs.rmSync(operationPath(old.id), { force: true }); } catch {}
+    try { fs.rmSync(snapshotBackupPath(old.id), { force: true }); } catch {}
+  }
+}
 export function snapshot(target: string): FileSnapshot {
   let stat: fs.Stats;
   try { stat = fs.lstatSync(target); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" }; throw error; }
@@ -125,10 +135,16 @@ export function writeSnapshot(target: string, state: FileSnapshot): void {
         else fs.writeFileSync(dest, Buffer.from(entry.content!, "base64"), { mode: entry.mode ?? 0o600 });
       }
     }
-    const existing = snapshot(target);
+    let existingKind: "missing" | "link" | "dir" | "file" = "missing";
+    try {
+      const stat = fs.lstatSync(target);
+      existingKind = stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "dir" : "file";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     // Windows refuses to rename onto a junction. Remove the link first so the target directory stays.
-    if (existing.kind === "link") removeLink(target);
-    else if (existing.kind === "directory" || (state.kind === "directory" && existing.kind !== "missing")) fs.rmSync(target, { recursive: true, force: true });
+    if (existingKind === "link") removeLink(target);
+    else if (existingKind === "dir" || (state.kind === "directory" && existingKind !== "missing")) fs.rmSync(target, { recursive: true, force: true });
     fs.renameSync(temp, target);
   } finally { removeSnapshotTarget(temp); }
 }
@@ -145,16 +161,18 @@ export function listOperations(): Operation[] {
   }).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-/** Complete write intents are encrypted before the first filesystem mutation. */
+/** Complete write intents are recorded before the first filesystem mutation. */
 export function applyWrites(label: string, writes: PlannedWrite[], id: string = crypto.randomUUID(), details: string[] = []): Operation {
-  for (const write of writes) if (snapshotHash(snapshot(write.path)) !== snapshotHash(write.before)) throw new Error(`Configuration changed since planning: ${write.path}`);
-  const secrets = new SecretsManager();
-  secrets.setSecret(`operation_${id}`, JSON.stringify(writes));
+  const beforeHashes = writes.map(write => snapshotHash(write.before));
+  for (let i = 0; i < writes.length; i++) {
+    if (snapshotHash(snapshot(writes[i].path)) !== beforeHashes[i]) throw new Error(`Configuration changed since planning: ${writes[i].path}`);
+  }
+  writeJsonAtomic(snapshotBackupPath(id), writes);
   const operation: Operation = { id, label, details, undoable: true, phase: "prepared", startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), progress: 0 };
   saveOperation(operation);
   try {
     for (const [index, write] of writes.entries()) {
-      if (snapshotHash(snapshot(write.path)) !== snapshotHash(write.before)) throw new Error("A file changed during application; recovery is required.");
+      if (index > 0 && snapshotHash(snapshot(write.path)) !== beforeHashes[index]) throw new Error("A file changed during application; recovery is required.");
       operation.phase = "applying";
       operation.progress = index / Math.max(writes.length, 1);
       saveOperation(operation);
@@ -164,6 +182,7 @@ export function applyWrites(label: string, writes: PlannedWrite[], id: string = 
     operation.phase = "complete";
     operation.progress = 1;
     saveOperation(operation);
+    pruneOldOperations();
     return operation;
   } catch (error) {
     operation.phase = "recovery-required";
@@ -174,9 +193,11 @@ export function applyWrites(label: string, writes: PlannedWrite[], id: string = 
 }
 
 function parseDoc(file: string, text: string): Record<string, any> {
-  return z.record(z.string(), z.unknown()).parse(file.endsWith(".toml") ? TOML.parse(text) : /\.ya?ml$/.test(file) ? YAML.parse(text) : JSON.parse(text));
+  return parseNativeDocument(inferDocumentFormat(file), text);
 }
-function stringifyDoc(file: string, value: Record<string, any>) { return file.endsWith(".toml") ? TOML.stringify(value as never) : /\.ya?ml$/.test(file) ? YAML.stringify(value) : JSON.stringify(value, null, 2) + "\n"; }
+function stringifyDoc(file: string, value: Record<string, any>) {
+  return stringifyNativeDocument(inferDocumentFormat(file), value);
+}
 function equal(a: unknown, b: unknown, ignored = new Set<string>()): boolean {
   const normalize = (value: any): any => Array.isArray(value) ? value.map(normalize) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).filter(key => !ignored.has(key)).sort().map(key => [key, normalize(value[key])])) : value;
   return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
@@ -201,8 +222,11 @@ function undoValue(before: any, after: any, current: any, ignored = new Set<stri
 export function rollbackOperation(id: string): Operation {
   const operation = operationSchema.parse(JSON.parse(fs.readFileSync(operationPath(id), "utf8")));
   if (operation.phase === "rolled-back") return operation;
-  const backup = new SecretsManager().getSecret(`operation_${id}`);
-  if (!backup) throw new Error("Encrypted recovery receipt is unavailable.");
+  const backupFile = snapshotBackupPath(id);
+  const backup = fs.existsSync(backupFile)
+    ? fs.readFileSync(backupFile, "utf8")
+    : new SecretsManager().getSecret(`operation_${id}`);
+  if (!backup) throw new Error("Recovery receipt is unavailable.");
   const writes = writesSchema.parse(JSON.parse(backup));
   const undo: PlannedWrite[] = [];
   for (const write of [...writes].reverse()) {

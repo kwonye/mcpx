@@ -158,7 +158,7 @@ async function acquireSource(source: string): Promise<{ root: string; revision: 
     const destination = snapshotRoot(source, revision);
     if (fs.existsSync(destination)) return { root: destination, revision };
     ensureDir(path.dirname(destination));
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "mcpx-marketplace-"));
+    const temp = fs.mkdtempSync(path.join(getMarketplaceCacheRoot(), "tmp-"));
     try {
       await execFileAsync("git", ["init"], { cwd: temp, timeout: 10000 });
       await execFileAsync("git", ["remote", "add", "origin", git.remote], { cwd: temp, timeout: 10000 });
@@ -295,7 +295,11 @@ function findPluginRoot(root: string): string {
   return root;
 }
 
-function capabilities(root: string | null, entry: RawEntry): { supported: string[]; unsupported: string[]; error?: string } {
+function capabilities(
+  root: string | null,
+  entry: RawEntry,
+  preloaded?: { manifest: ReturnType<typeof readManifest>; discovered: ReturnType<typeof discoverComponents> }
+): { supported: string[]; unsupported: string[]; error?: string } {
   const supported = new Set<string>();
   const unsupported = new Set<string>();
   for (const key of [...SUPPORTED, ...UNSUPPORTED]) {
@@ -306,14 +310,14 @@ function capabilities(root: string | null, entry: RawEntry): { supported: string
   let error: string | undefined;
   if (root) try {
     supported.clear();
-    const manifest = readManifest(root);
+    const manifest = preloaded ? preloaded.manifest : readManifest(root);
     for (const key of manifest?.declaredCapabilities ?? []) if (!SUPPORTED.has(key)) unsupported.add(key);
     for (const key of ["rules", "commands", "agents", "hooks"]) if (fs.existsSync(path.join(root, key))) unsupported.add(key);
-    const discovered = discoverComponents(root);
+    const discovered = preloaded ? preloaded.discovered : discoverComponents(root);
     if (discovered.skills.length) supported.add("skills");
-    if (discovered.commands.length) supported.add("commands");
-    if (discovered.agents.length) supported.add("agents");
-    if (discovered.hooks.length) supported.add("hooks");
+    if (discovered.commands.length) unsupported.add("commands");
+    if (discovered.agents.length) unsupported.add("agents");
+    if (discovered.hooks.length) unsupported.add("hooks");
     if (discovered.mcpServers.length) supported.add("mcpServers");
   }
   catch (failure) { supported.clear(); unsupported.add("invalid package"); error = failure instanceof z.ZodError ? `Invalid plugin metadata: ${failure.issues[0]?.path.join(".")}: ${failure.issues[0]?.message}` : failure instanceof Error ? failure.message : String(failure); }
@@ -329,10 +333,28 @@ function relativePluginRoot(catalog: LoadedCatalog, entry: RawEntry): string | n
   }
 }
 
-function listingFromEntry(config: McpxConfig, marketplace: ManagedMarketplace, catalog: LoadedCatalog, entry: RawEntry): MarketplaceListing {
-  const root = relativePluginRoot(catalog, entry);
-  const manifest = root ? readManifest(root) : null;
-  const caps = capabilities(root, entry);
+function listingFromEntry(
+  config: McpxConfig,
+  marketplace: ManagedMarketplace,
+  catalog: LoadedCatalog,
+  entry: RawEntry,
+  preloaded?: { root: string; manifest: ReturnType<typeof readManifest>; discovered: ReturnType<typeof discoverComponents> }
+): MarketplaceListing {
+  const root = preloaded?.root ?? relativePluginRoot(catalog, entry);
+  let manifest = preloaded?.manifest ?? null;
+  let discovered = preloaded?.discovered;
+  let caps: { supported: string[]; unsupported: string[]; error?: string };
+  if (preloaded) {
+    caps = capabilities(root, entry, { manifest, discovered: discovered! });
+  } else {
+    try {
+      manifest = root ? readManifest(root) : null;
+      discovered = root ? discoverComponents(root) : undefined;
+      caps = capabilities(root, entry, root ? { manifest, discovered: discovered! } : undefined);
+    } catch {
+      caps = capabilities(root, entry);
+    }
+  }
   const raw = entry as Record<string, any>;
   const installationAvailable = raw.policy?.installation === undefined || raw.policy.installation === "AVAILABLE";
   return {
@@ -516,8 +538,8 @@ export async function inspectMarketplacePlugin(id: string): Promise<MarketplaceP
   const root = findPluginRoot(cached.root);
   const manifest = readManifest(root);
   const discovered = discoverComponents(root);
-  const base = listingFromEntry(loadConfig(), marketplace, catalog, entry);
-  const caps = capabilities(root, entry);
+  const base = listingFromEntry(loadConfig(), marketplace, catalog, entry, { root, manifest, discovered });
+  const caps = { supported: base.supportedCapabilities, unsupported: base.unsupportedCapabilities };
   return {
     ...base,
     description: base.description ?? manifest?.description,

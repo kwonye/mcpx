@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { getQueryData, useMutation } from "../../lib/query";
 import { LISTINGS_KEY, refreshAddons, useListings, useMarketplaces } from "../../hooks/useAddons";
+import { refreshStatus } from "../../hooks/useServers";
 import { componentLabel } from "./plugin-helpers";
 
 export function DiscoverTab({ onManageSources }: { onManageSources: () => void }) {
@@ -188,11 +189,12 @@ function ListingDialog({ listing, available, sourceName, onClose }: {
     onClose();
   }
   const inspect = useMutation(async (id: string) => {
-    setDetail(await api().marketplaces.inspect(id));
+    const result = await api().marketplaces.inspect(id);
+    if (open.current && id === listing.id) setDetail(result);
   });
   const install = useMutation(async (id: string) => {
     const plugin = await api().marketplaces.install(id);
-    await refreshAddons();
+    await Promise.all([refreshAddons(), refreshStatus()]);
     toast.success(`Installed ${plugin.name}`, "It's now available in your apps.");
     close();
   });

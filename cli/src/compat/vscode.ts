@@ -138,19 +138,15 @@ function normalizeVSCodeConfig(config: VSCodeServerConfig): string[] {
       }
     }
   } else if (config.command) {
-    // stdio mode
-    normalized.push(config.command);
-
-    // Add args
-    if (config.args && config.args.length > 0) {
-      normalized.push(...config.args);
-    }
-
-    // Add env vars
+    // stdio mode: flags before `--` so child args are never hijacked by Commander
     if (config.env) {
       for (const [key, value] of Object.entries(config.env)) {
         normalized.push("--env", `${key}=${value}`);
       }
+    }
+    normalized.push("--", config.command);
+    if (config.args && config.args.length > 0) {
+      normalized.push(...config.args);
     }
   }
 

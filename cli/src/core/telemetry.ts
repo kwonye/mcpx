@@ -253,6 +253,7 @@ export function updateTelemetryPreferences(patch: Partial<Pick<TelemetryPreferen
 }
 
 export function resetTelemetryInstallationId(): TelemetryPreferences {
+  recordedMilestones.clear();
   const current = loadTelemetryPreferences();
   return savePreferences({
     ...current,
@@ -261,9 +262,23 @@ export function resetTelemetryInstallationId(): TelemetryPreferences {
   });
 }
 
+const recordedMilestones = new Map<string, Set<string>>();
+
 export function markTelemetryMilestone(milestone: z.infer<typeof milestoneSchema>): boolean {
   try {
+    const telemetryPath = getTelemetryPath();
+    let seen = recordedMilestones.get(telemetryPath);
+    if (seen?.has(milestone)) {
+      return false;
+    }
     const current = loadTelemetryPreferences();
+    if (!seen) {
+      seen = new Set<string>();
+      recordedMilestones.set(telemetryPath, seen);
+    }
+    for (const [key, value] of Object.entries(current.milestones)) {
+      if (value) seen.add(key);
+    }
     if (current.milestones[milestone]) {
       return false;
     }
@@ -274,6 +289,7 @@ export function markTelemetryMilestone(milestone: z.infer<typeof milestoneSchema
         [milestone]: true
       }
     });
+    seen.add(milestone);
     captureTelemetryEvent({ name: "activation_milestone", properties: { milestone } });
     return true;
   } catch {
