@@ -80,7 +80,9 @@ export async function runCli(argv = process.argv): Promise<void> {
     }
   });
 
-  if (!isUpdateCommand) {
+  // The desktop app updates its own CLI bundle and needs a matching management API.
+  const isDesktopDaemon = runtime === "daemon" && process.env.ELECTRON_RUN_AS_NODE === "1";
+  if (!isUpdateCommand && !isDesktopDaemon) {
     const stagedCliPath = getStagedCliPath();
     const stagedInfo = getStagedUpdate();
 

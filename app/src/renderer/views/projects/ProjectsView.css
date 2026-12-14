@@ -35,6 +35,7 @@
 
 .projects__heading {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
@@ -49,7 +50,7 @@
   font-weight: var(--weight-semibold);
 }
 
-@media (max-width: 760px) {
+@media (max-width: 940px) {
   .projects {
     grid-template-columns: 1fr;
   }

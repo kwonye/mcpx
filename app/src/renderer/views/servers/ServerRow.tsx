@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { BellOff, Globe, LogIn, Pencil, RefreshCw, TerminalSquare, Trash2 } from "lucide-react";
 import { Button, InlineAlert, ListRow, Menu, StatusLabel, Switch, Tooltip } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -10,46 +10,43 @@ import { useServerToggle } from "./useServerActions";
 
 interface ServerRowProps {
   server: ServerView;
-  onEdit: () => void;
-  onRemove: () => void;
+  filtered: boolean;
+  onEdit: (name: string) => void;
+  onRemove: (server: ServerView) => void;
 }
 
-export function ServerRow({ server, onEdit, onRemove }: ServerRowProps) {
+export const ServerRow = memo(function ServerRow({ server, filtered, onEdit, onRemove }: ServerRowProps) {
   const { openServer, request } = useNavigation();
-  const toggle = useServerToggle(server.name);
+  // Keep filtered rows mounted until the change succeeds so failures stay visible.
+  const toggle = useServerToggle(server.name, { optimistic: !filtered });
   const [dismissError, setDismissError] = useState<string | null>(null);
-  const Icon = server.transport === "http" ? Globe : TerminalSquare;
   const isHttp = server.transport === "http";
+  const Icon = isHttp ? Globe : TerminalSquare;
   const tokens = server.enabled ? server.tokens?.total : undefined;
+
+  const status = <StatusLabel tone={server.state.tone} pulse={server.state.kind === "checking"}>{server.state.label}</StatusLabel>;
 
   return (
     <ListRow
       onOpen={() => openServer(server.name)}
       openLabel={`${server.name}, ${server.state.label}. Open details`}
       tone={server.enabled ? "default" : "muted"}
-      leading={<span className="row-icon"><Icon size={15} strokeWidth={1.75} /></span>}
-      title={server.name}
+      leading={<span className={`row-icon ${isHttp ? "row-icon--remote" : "row-icon--local"}`}><Icon size={17} strokeWidth={1.75} /></span>}
+      title={<span className="server-name">{server.name}</span>}
       subtitle={server.target}
-      meta={
-        <>
-          <span className="row-status">
+      meta={server.state.kind !== "gateway-stopped" && (
+        <span className="row-status">
           {server.state.detail && server.state.kind !== "off" ? (
-            <Tooltip content={server.state.detail}>
-              <span tabIndex={-1}><StatusLabel tone={server.state.tone} pulse={server.state.kind === "checking"}>{server.state.label}</StatusLabel></span>
-            </Tooltip>
-          ) : (
-            <StatusLabel tone={server.state.tone} pulse={server.state.kind === "checking"}>{server.state.label}</StatusLabel>
-          )}
-          </span>
-          <span className="cost">
-            {server.state.signIn && server.enabled ? null : tokens !== undefined && tokens > 0 ? `${formatTokens(tokens)} tokens` : ""}
-          </span>
-        </>
-      }
+            <Tooltip content={server.state.detail} align="end"><span>{status}</span></Tooltip>
+          ) : status}
+        </span>
+      )}
       trailing={
         <>
-          {server.state.signIn && server.enabled && (
-            <Button size="sm" variant="secondary" icon={LogIn} className="row-signin" onClick={() => request({ type: "sign-in", serverName: server.name })}>Sign in</Button>
+          {server.state.signIn && server.enabled ? (
+            <Button size="sm" icon={LogIn} className="row-signin" onClick={() => request({ type: "sign-in", serverName: server.name })}>Sign in</Button>
+          ) : (
+            <span className="cost">{tokens !== undefined && tokens > 0 ? `${formatTokens(tokens)} tokens` : ""}</span>
           )}
           <Switch
             checked={server.enabled}
@@ -61,14 +58,14 @@ export function ServerRow({ server, onEdit, onRemove }: ServerRowProps) {
             label={`More actions for ${server.name}`}
             size="sm"
             items={[
-              { label: "Edit", icon: Pencil, onSelect: onEdit },
+              { label: "Edit", icon: Pencil, onSelect: () => onEdit(server.name) },
               isHttp && !server.state.signIn && { label: isOAuthServer(server) ? "Sign in again" : "Sign in", icon: RefreshCw, onSelect: () => request({ type: "sign-in", serverName: server.name }) },
               server.pendingAuth && {
                 label: "Hide sign-in reminder",
                 icon: BellOff,
                 onSelect: () => void api().auth.dismiss(server.name).catch((error: unknown) => setDismissError(String(error)))
               },
-              { label: "Remove", icon: Trash2, danger: true, separated: true, onSelect: onRemove }
+              { label: "Remove", icon: Trash2, danger: true, separated: true, onSelect: () => onRemove(server) }
             ]}
           />
         </>
@@ -81,4 +78,4 @@ export function ServerRow({ server, onEdit, onRemove }: ServerRowProps) {
       )}
     </ListRow>
   );
-}
+});

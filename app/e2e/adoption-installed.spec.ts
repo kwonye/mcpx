@@ -56,7 +56,11 @@ test("installed app saves one stdio credential and syncs two harnesses without c
     await window.evaluate(() => window.mcpx.status.syncAll());
     expect(JSON.parse(fs.readFileSync(piPath, "utf8")).mcpServers.echo__mcpx.headers.Authorization).toBe(before);
     await window.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Clients" }).click();
-    await expect(window.getByRole("list", { name: "Installed apps" }).getByText("Synced", { exact: true })).toHaveCount(2);
+    const clients = window.getByRole("list", { name: "Installed apps" }).getByRole("listitem");
+    for (const name of ["Pi", "Cursor"]) {
+      const client = clients.filter({ has: window.getByText(name, { exact: true }) });
+      await expect(client.getByText("Synced", { exact: true })).toBeVisible();
+    }
     await window.screenshot({ path: "/tmp/mcpx-shared-credentials.png" });
   } finally { await closeApp(app); cleanupSandbox(sandbox); }
 });

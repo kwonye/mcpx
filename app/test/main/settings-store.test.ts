@@ -42,6 +42,21 @@ describe("settings store", () => {
     expect(persisted).toEqual(settings);
   });
 
+  it("does not rewrite current settings on reads or redundant updates", async () => {
+    const { loadDesktopSettings, updateDesktopSettings } = await import("../../src/main/settings-store");
+    const original = loadDesktopSettings();
+    const write = vi.spyOn(fs, "writeFileSync");
+    try {
+      expect(loadDesktopSettings()).toEqual(original);
+      updateDesktopSettings({ activeTab: original.activeTab });
+      expect(write).not.toHaveBeenCalled();
+      updateDesktopSettings({ activeTab: "projects" });
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it("normalizes partial settings and persists missing defaults", async () => {
     fs.writeFileSync(settingsFilePath, JSON.stringify({
       autoUpdateEnabled: false

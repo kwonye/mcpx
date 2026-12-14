@@ -119,7 +119,7 @@ function GeneralSection({ settings }: { settings: DesktopSettings }) {
     <Section title="General">
       <SettingRow
         label="Start at login"
-        description={`Open ${DESKTOP_PRODUCT_NAME} in the background when you sign in, so your servers are always available.`}
+        description={`Open ${DESKTOP_PRODUCT_NAME} in the background when you sign in.`}
         control={<Switch checked={login.checked} busy={login.pending} label="Start at login" onCheckedChange={(value) => void login.run(value)} />}
       >
         {login.error && <InlineAlert tone="danger" onDismiss={login.reset}>{login.error}</InlineAlert>}
@@ -157,7 +157,7 @@ function SecretsSection() {
     <Section title="Secrets">
       <SettingRow
         label={`Use ${store}`}
-        description={`Keep tokens and API keys in ${store}, which protects them with your login and may ask for permission. Off keeps them in an encrypted file on this computer that needs no prompts.`}
+        description={`Store API keys and tokens in ${store}. You may be asked for permission. When off, mcpx uses an encrypted file on this computer.`}
         control={backend.data === undefined ? (
           <StatusLabel tone={failed ? "warning" : "neutral"} pulse={!failed}>{failed ? "Unavailable" : "Loading"}</StatusLabel>
         ) : (
@@ -374,8 +374,7 @@ function UpdatesSection({ settings }: { settings: DesktopSettings }) {
         {auto.error && <InlineAlert tone="danger" onDismiss={auto.reset}>{auto.error}</InlineAlert>}
       </SettingRow>
       <SettingRow
-        label="Check now"
-        description="Look for a newer version right away."
+        label="Manual update"
         control={<Button size="sm" icon={Download} loading={check.pending} onClick={() => void check.run()}>Check for updates</Button>}
       >
         {check.error && <InlineAlert tone="danger" onDismiss={check.reset}>{check.error}</InlineAlert>}

@@ -59,10 +59,7 @@ export function ServerDetail({ server, projects, loading, loadError, tokensLoadF
         titleAccessory={<StatusLabel tone={server.state.tone}>{server.state.label}</StatusLabel>}
         actions={
           <>
-            <label className="inline-switch">
-              <span>{server.enabled ? "On" : "Off"}</span>
-              <Switch checked={server.enabled} busy={toggle.pending} label={`${server.name} enabled`} onCheckedChange={(enabled) => void toggle.run(enabled)} />
-            </label>
+            <Switch checked={server.enabled} busy={toggle.pending} label={`${server.name} enabled`} onCheckedChange={(enabled) => void toggle.run(enabled)} />
             <Button icon={Pencil} onClick={() => onEdit(server)}>Edit</Button>
           </>
         }
@@ -74,7 +71,6 @@ export function ServerDetail({ server, projects, loading, loadError, tokensLoadF
           {server.enabled && server.state.detail && (server.state.kind === "needs-sign-in" || server.state.kind === "error" || server.state.kind === "gateway-stopped") && (
             <InlineAlert
               tone={server.state.kind === "error" ? "danger" : server.state.kind === "needs-sign-in" ? "warning" : "info"}
-              title={server.state.label}
               action={server.state.signIn ? <Button size="sm" variant="primary" icon={LogIn} onClick={() => request({ type: "sign-in", serverName: server.name })}>Sign in</Button> : undefined}
             >
               {server.state.detail}
@@ -120,33 +116,31 @@ export function ServerDetail({ server, projects, loading, loadError, tokensLoadF
                   ? `${tokens.total.toLocaleString()} tokens · ${plural(tokens.tools, "tool")}, ${plural(tokens.resources, "resource")}, ${plural(tokens.prompts, "prompt")}${tokensLoadFailed ? " · Last loaded" : ""}`
                   : <span className="text-muted">{!server.enabled ? "Not counted while off." : tokensLoadFailed ? "Context cost unavailable." : server.state.kind === "error" || server.state.kind === "needs-sign-in" ? "Available once the server connects." : "Shown once the gateway has connected."}</span>}
               </dd>
+              {isHttp && (
+                <>
+                  <dt>Sign-in</dt>
+                  <dd className="server-auth">
+                    {signInSummary}
+                    {!server.state.signIn && (
+                      <Button size="sm" icon={LogIn} onClick={() => request({ type: "sign-in", serverName: server.name })}>
+                        {oauth || tokenSecret ? "Sign in again" : "Sign in"}
+                      </Button>
+                    )}
+                  </dd>
+                </>
+              )}
             </dl>
           </Section>
 
-          {isHttp && (
-            <Section
-              title="Sign-in"
-              actions={<Button size="sm" icon={LogIn} onClick={() => request({ type: "sign-in", serverName: server.name })}>{oauth || tokenSecret ? "Sign in again" : "Sign in"}</Button>}
-            >
-              <p className="section-text">{signInSummary}</p>
-            </Section>
-          )}
-
-          <Section
-            title={isHttp ? "Headers" : "Environment variables"}
-            description="Secret values are stored encrypted and never shown."
-            actions={<Button size="sm" variant="ghost" icon={Pencil} onClick={() => onEdit(server)}>Edit</Button>}
-          >
-            {bindings.length === 0 ? (
-              <p className="section-text text-muted">{isHttp ? "No custom headers." : "No environment variables."}</p>
-            ) : (
+          {bindings.length > 0 && (
+            <Section title={isHttp ? "Headers" : "Environment variables"} description="Secret values are stored encrypted and never shown.">
               <dl className="detail-grid">
                 {bindings.map((binding) => (
                   <BindingRow key={`${binding.kind}:${binding.key}`} name={binding.key} value={binding.value} />
                 ))}
               </dl>
-            )}
-          </Section>
+            </Section>
+          )}
 
           <Section
             title="Used by"

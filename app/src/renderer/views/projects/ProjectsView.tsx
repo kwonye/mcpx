@@ -71,8 +71,8 @@ export function ProjectsView() {
     <>
       <PageHeader
         title="Projects"
-        description="Choose which servers and add-ons are on inside a specific code folder."
-        actions={<Button ref={addButton} variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
+        description={projects.length > 0 && "Choose which servers and add-ons each folder uses."}
+        actions={(projects.length > 0 || !hasStatus || pendingProject) && <Button ref={addButton} variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
       />
       <PageBody width="wide">
         {!status.loading && (!hasStatus || status.error != null) && (
@@ -95,8 +95,8 @@ export function ProjectsView() {
           <EmptyState
             icon={FolderGit2}
             title="No projects yet"
-            description="Everything you add is on everywhere by default. Add a project to turn particular servers or add-ons off inside one folder."
-            actions={<Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
+            description="Add a folder to customize its servers and add-ons without changing your other projects."
+            actions={<Button ref={addButton} variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add project</Button>}
           />
         ) : (
           <div className="projects">

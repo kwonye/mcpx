@@ -3,7 +3,7 @@ import type { StatusReport, StatusServerEntry } from "@mcpx/core";
 import type { PendingAuthEntry, TokenCount, TokenCountsReport } from "../../shared/ipc-contract";
 import { api } from "../lib/api";
 import { deriveServerState, SERVER_STATE_ORDER, type ServerState } from "../lib/domain";
-import { getQueryData, invalidate, useQuery } from "../lib/query";
+import { getQueryData, invalidateAfterChange, useQuery } from "../lib/query";
 import { usePendingAuth } from "./usePendingAuth";
 
 export const STATUS_KEY = "status";
@@ -15,15 +15,16 @@ export function useStatus() {
 
 /** Context cost from the running gateway. Slow; never blocks rendering. */
 export function useTokenCounts(enabled: boolean) {
-  return useQuery<TokenCountsReport>(TOKENS_KEY, () => api().status.tokenCounts(), { enabled });
+  const query = useQuery<TokenCountsReport>(TOKENS_KEY, () => api().status.tokenCounts(), { enabled });
+  return enabled ? query : { ...query, data: undefined, fetching: false };
 }
 
 /** Refresh status now and context cost in the background when gateway is running. */
 export function refreshStatus(): Promise<unknown> {
   if (getQueryData<StatusReport>(STATUS_KEY)?.daemon.running) {
-    void invalidate(TOKENS_KEY);
+    void invalidateAfterChange(TOKENS_KEY);
   }
-  return invalidate(STATUS_KEY);
+  return invalidateAfterChange(STATUS_KEY);
 }
 
 export interface ServerView extends StatusServerEntry {
@@ -39,9 +40,10 @@ export function buildServerViews(
   gatewayRunning: boolean,
   countsLoading: boolean
 ): ServerView[] {
+  const pendingByName = new Map(pending.map((entry) => [entry.serverName, entry]));
   return servers.map((server) => {
     const tokens = gatewayRunning && counts?.gatewayRunning ? counts.counts[server.name] : undefined;
-    const pendingAuth = pending.find((entry) => entry.serverName === server.name);
+    const pendingAuth = pendingByName.get(server.name);
     return {
       ...server,
       tokens,
@@ -58,7 +60,8 @@ export function sortByAttention(servers: ServerView[]): ServerView[] {
 export function useServers() {
   const status = useStatus();
   const gatewayRunning = Boolean(status.data?.daemon.running);
-  const tokens = useTokenCounts(gatewayRunning);
+  const countEnabled = gatewayRunning && Boolean(status.data?.servers.some((server) => server.enabled));
+  const tokens = useTokenCounts(countEnabled);
   const pending = usePendingAuth();
   const servers = useMemo(
     () => buildServerViews(status.data?.servers ?? [], tokens.data, pending, gatewayRunning, tokens.fetching),

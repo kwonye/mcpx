@@ -1,6 +1,6 @@
 import type { ManagedMarketplace, ManagedPlugin, MarketplaceCatalog, Skill } from "@mcpx/core";
 import { api } from "../lib/api";
-import { invalidate, useQuery } from "../lib/query";
+import { invalidateAfterChange, useQuery } from "../lib/query";
 
 export const PLUGINS_KEY = "plugins";
 export const MARKETPLACES_KEY = "marketplaces";
@@ -14,5 +14,5 @@ export const useSkills = () => useQuery<Skill[]>(SKILLS_KEY, () => api().skills.
 
 /** After any add-on change: plugins and their listings' "installed" flags both move. */
 export function refreshAddons(): Promise<unknown> {
-  return invalidate(PLUGINS_KEY, LISTINGS_KEY, MARKETPLACES_KEY, SKILLS_KEY);
+  return invalidateAfterChange(PLUGINS_KEY, LISTINGS_KEY, MARKETPLACES_KEY, SKILLS_KEY);
 }

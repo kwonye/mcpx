@@ -34,12 +34,19 @@ export interface ClientEntry {
 
 type ClientConfig = { status?: string; message?: string; lastSyncAt?: string; configPath?: string } | undefined;
 
-function serverCountFor(report: StatusReport, clientId: string): number {
-  return report.servers.filter((server) => server.clients.some((client) => client.clientId === clientId && client.managed)).length;
+function serverCounts(report?: StatusReport) {
+  const counts = new Map<string, number>();
+  for (const server of report?.servers ?? []) {
+    for (const { managed, clientId } of server.clients) {
+      if (managed) counts.set(clientId, (counts.get(clientId) ?? 0) + 1);
+    }
+  }
+  return counts;
 }
 
 /** Preferred source: harness installations from the management service. */
 export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: StatusReport): ClientEntry[] {
+  const counts = serverCounts(report);
   return harnesses.map((harness) => {
     const sync = harness.sync as ClientConfig;
     const watching = harness.detected && harness.mode === "observe";
@@ -62,18 +69,15 @@ export function entriesFromHarnesses(harnesses: HarnessInstallation[], report?: 
       lastSyncFailed: sync?.status === "ERROR",
       configPath: harness.configPath ?? undefined,
       // Status report client ids are installation ids (`installationAdapters`), not harness ids.
-      serverCount: report ? serverCountFor(report, harness.id) : undefined
+      serverCount: report ? counts.get(harness.id) ?? 0 : undefined
     };
   });
 }
 
 /** Fallback when the management service is unreachable: the status report's client list. */
 export function entriesFromStatus(report: StatusReport): ClientEntry[] {
-  const ids = new Set(Object.keys(report.clients));
-  // Unmanaged mappings can be emitted for every catalog adapter, even without an install.
-  for (const server of report.servers) {
-    for (const client of server.clients) if (client.managed) ids.add(client.clientId);
-  }
+  const counts = serverCounts(report);
+  const ids = new Set([...Object.keys(report.clients), ...counts.keys()]);
   const projects = Object.values(report.projects ?? {});
   return [...ids].map((id) => {
     const config = (report.clients as Record<string, ClientConfig>)[id];
@@ -85,7 +89,7 @@ export function entriesFromStatus(report: StatusReport): ClientEntry[] {
       lastSyncAt: config?.lastSyncAt,
       lastSyncFailed: config?.status === "ERROR",
       configPath: config?.configPath,
-      serverCount: serverCountFor(report, id)
+      serverCount: counts.get(id) ?? 0
     };
   });
 }
@@ -183,7 +187,7 @@ export function ClientsView() {
     <>
       <PageHeader
         title="Clients"
-        description="The AI apps on this computer that mcpx keeps connected to your servers and skills."
+        description="Manage how apps sync servers and skills."
         actions={
           <>
             <Button icon={FileDiff} loading={preview.pending} onClick={() => void openSyncPreview()}>Preview changes</Button>
@@ -230,7 +234,11 @@ export function ClientsView() {
             <SkeletonList rows={5} label="Loading apps" />
           ) : (
             <>
-              <Section title="On this computer" description="Supported apps detected on this computer." variant="plain">
+              <Section
+                title={snapshot.data ? "On this computer" : "Known apps"}
+                description={snapshot.data ? "Supported apps detected on this computer." : undefined}
+                variant="plain"
+              >
                 {installed.length > 0 ? (
                   <List label="Installed apps">
                     {installed.map((entry) => (
@@ -251,12 +259,13 @@ export function ClientsView() {
                   </p>
                 )}
               </Section>
-              {missing.length > 0 && (
-                <Section title="Not installed" description="Supported apps mcpx didn't find. They're set up once installed." variant="plain">
-                  <List label="Apps not installed">{missing.map((entry) => <ClientRow key={entry.id} entry={entry} />)}</List>
-                </Section>
-              )}
               {snapshot.data && <ActivitySection operations={snapshot.data.operations} />}
+              {missing.length > 0 && (
+                <details className="client-missing">
+                  <summary>Not installed ({missing.length})</summary>
+                  <List label="Apps not installed">{missing.map((entry) => <ClientRow key={entry.id} entry={entry} />)}</List>
+                </details>
+              )}
             </>
           )}
         </div>

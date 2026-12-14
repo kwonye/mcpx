@@ -11,9 +11,9 @@ function patchServer(name: string, patch: { enabled: boolean }) {
 }
 
 /** Enable/disable with an optimistic switch; reverts (via refresh) on failure. */
-export function useServerToggle(name: string) {
+export function useServerToggle(name: string, { optimistic = true } = {}) {
   return useMutation(async (enabled: boolean) => {
-    patchServer(name, { enabled });
+    if (optimistic) patchServer(name, { enabled });
     try {
       await api().servers.setEnabled(name, enabled);
     } finally {

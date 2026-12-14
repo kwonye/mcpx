@@ -11,9 +11,11 @@ interface Entry {
   promise?: Promise<unknown>;
   fetcher?: () => Promise<unknown>;
   updatedAt: number;
+  stale: boolean;
   listeners: Set<() => void>;
   enabledCount: number;
   version: number;
+  pushVersion: number;
 }
 
 const cache = new Map<string, Entry>();
@@ -23,7 +25,7 @@ export const FOCUS_REFETCH_THROTTLE_MS = 30_000;
 function entryFor(key: string): Entry {
   let entry = cache.get(key);
   if (!entry) {
-    entry = { updatedAt: 0, listeners: new Set(), enabledCount: 0, version: 0 };
+    entry = { updatedAt: 0, stale: true, listeners: new Set(), enabledCount: 0, version: 0, pushVersion: 0 };
     cache.set(key, entry);
   }
   return entry;
@@ -34,24 +36,39 @@ function notify(entry: Entry): void {
   for (const listener of entry.listeners) listener();
 }
 
+function canRefresh(entry: Entry): boolean {
+  return entry.enabledCount > 0 && !document.hidden;
+}
+
+function needsRefresh(entry: Entry): boolean {
+  return entry.stale || Date.now() - entry.updatedAt > FOCUS_REFETCH_THROTTLE_MS;
+}
+
 function run(key: string): Promise<unknown> {
   const entry = entryFor(key);
   if (entry.promise) return entry.promise;
   if (!entry.fetcher) return Promise.resolve(entry.data);
+  entry.stale = false;
+  const { pushVersion } = entry;
   const promise = entry.fetcher()
     .then((data) => {
+      // A newer push event takes precedence over this read.
+      if (entry.pushVersion !== pushVersion) return entry.data;
       entry.data = data;
       entry.error = undefined;
       entry.updatedAt = Date.now();
       return data;
     })
     .catch((error: unknown) => {
+      if (entry.pushVersion !== pushVersion) return entry.data;
       entry.error = error;
       entry.updatedAt = Date.now();
       return entry.data;
     })
     .finally(() => {
       entry.promise = undefined;
+      // Changes during a read need one follow-up, even if several arrived.
+      if (entry.stale && canRefresh(entry)) return run(key);
       notify(entry);
     });
   entry.promise = promise;
@@ -59,15 +76,39 @@ function run(key: string): Promise<unknown> {
   return promise;
 }
 
-/** Re-fetch the given keys now (only keys something has fetched before). */
+/** Keep cached results on screen. Inactive views catch up on their next visit. */
 export function invalidate(...keys: string[]): Promise<unknown[]> {
-  return Promise.all(keys.map((key) => (cache.get(key)?.fetcher ? run(key) : Promise.resolve())));
+  return Promise.all(keys.map((key) => {
+    const entry = cache.get(key);
+    if (!entry) return;
+    if (canRefresh(entry)) return run(key);
+    entry.stale = true;
+  }));
+}
+
+/** A change may be newer than an in-flight request. Schedule one follow-up read. */
+export function invalidateAfterChange(...keys: string[]): Promise<unknown[]> {
+  for (const key of keys) {
+    const entry = cache.get(key);
+    if (entry?.promise) entry.stale = true;
+  }
+  return invalidate(...keys);
+}
+
+/** A confirmed event supersedes older reads. Optimistic edits still need reconciliation. */
+export function publishQueryData<T>(key: string, data: T): void {
+  entryFor(key).pushVersion += 1;
+  setQueryData(key, () => data);
 }
 
 /** Optimistically replace cached data (e.g. flip a switch before the IPC call returns). */
 export function setQueryData<T>(key: string, updater: (current: T | undefined) => T | undefined): void {
   const entry = entryFor(key);
   entry.data = updater(entry.data as T | undefined);
+  if (entry.data !== undefined) {
+    entry.error = undefined;
+    entry.updatedAt = Date.now();
+  }
   notify(entry);
 }
 
@@ -99,12 +140,13 @@ let focusListenerInstalled = false;
 function installFocusListener(): void {
   if (focusListenerInstalled || typeof window === "undefined") return;
   focusListenerInstalled = true;
-  window.addEventListener("focus", () => {
-    const now = Date.now();
+  const refresh = () => {
     for (const [key, entry] of cache) {
-      if (entry.enabledCount > 0 && entry.fetcher && now - entry.updatedAt > FOCUS_REFETCH_THROTTLE_MS) void run(key);
+      if (canRefresh(entry) && needsRefresh(entry)) void run(key);
     }
-  });
+  };
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
 }
 
 export interface QueryState<T> {
@@ -127,7 +169,7 @@ export function useQuery<T>(key: string, fetcher: () => Promise<T>, options: { e
     if (!enabled) return;
     const current = entryFor(key);
     current.enabledCount += 1;
-    if (current.updatedAt === 0 && !current.promise) void run(key);
+    if (canRefresh(current) && needsRefresh(current)) void run(key);
     return () => {
       current.enabledCount = Math.max(0, current.enabledCount - 1);
     };

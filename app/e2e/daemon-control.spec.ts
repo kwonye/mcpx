@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { goTo, withDashboard } from "./helpers";
 
 // This spec owns the start/stop transition, so startup must not race it.
@@ -27,14 +29,35 @@ async function toggleTo(window: Page, target: "Gateway running" | "Gateway stopp
 }
 
 test.describe("gateway control", () => {
-  test("starting and stopping the gateway from the sidebar", async () => {
+  test("starts and stops the bundled gateway from the sidebar even with a staged CLI update", async () => {
     test.setTimeout(90000);
-    await withDashboard(async ({ window }) => {
+    await withDashboard(async ({ window, sandbox }) => {
+      const updates = join(sandbox.env.MCPX_DATA_HOME!, "mcpx", "updates");
+      const stagedCli = join(updates, "staged.cjs");
+      const ranStaged = join(updates, "ran-staged");
+      mkdirSync(updates, { recursive: true });
+      writeFileSync(stagedCli, `require("node:fs").writeFileSync(${JSON.stringify(ranStaged)}, "started");`);
+      writeFileSync(join(updates, "staged-version.json"), JSON.stringify({ version: "999.0.0", cliPath: stagedCli }));
+
       const label = await gatewayLabel(window);
       await expect(label).toBeVisible({ timeout: 15000 });
       const wasRunning = (await label.textContent())?.includes("running") ?? false;
       await toggleTo(window, wasRunning ? "Gateway stopped" : "Gateway running");
       await toggleTo(window, wasRunning ? "Gateway running" : "Gateway stopped");
+      expect(existsSync(ranStaged)).toBe(false);
+    }, { config });
+  });
+
+  test("shows client management while the gateway stays stopped", async () => {
+    await withDashboard(async ({ window, sandbox }) => {
+      const pi = join(sandbox.env.HOME!, ".pi", "agent");
+      mkdirSync(pi, { recursive: true });
+      writeFileSync(join(pi, "mcp.json"), JSON.stringify({ mcpServers: {} }));
+      await goTo(window, "Clients");
+      await expect(window.getByRole("combobox", { name: "How mcpx manages Pi", exact: true })).toBeVisible();
+      await expect(window.getByText("The background service isn't responding")).toHaveCount(0);
+      await expect(await gatewayLabel(window)).toHaveText("Gateway stopped");
+      expect(existsSync(join(sandbox.stateHome, "mcpx", "runtime", "daemon.json"))).toBe(false);
     }, { config });
   });
 

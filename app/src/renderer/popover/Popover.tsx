@@ -1,5 +1,5 @@
 import { useId, useMemo } from "react";
-import { AppWindow, ExternalLink, LogIn, Plus, Power, RotateCw, X } from "lucide-react";
+import { AppWindow, ChevronRight, ExternalLink, LogIn, Plus, Power, RotateCw, X } from "lucide-react";
 import type { DashboardOpenRoute } from "../../shared/ipc-channels";
 import { Button, IconButton, InlineAlert, Menu, Skeleton, StatusDot, StatusLabel, Switch } from "../components/ui";
 import { api } from "../lib/api";
@@ -143,10 +143,13 @@ function ServerSwitchRow({ server }: { server: ServerView }) {
   const toggle = useServerToggle(server.name);
   return (
     <li className="popover__row">
-      <div className="popover__row-text">
-        <span className={server.enabled ? "popover__name" : "popover__name popover__name--off"}>{server.name}</span>
-        <StatusLabel tone={server.state.tone} pulse={server.state.kind === "checking"}>{toggle.error ? "Couldn't change" : server.state.label}</StatusLabel>
-      </div>
+      <button type="button" className="popover__details" aria-label={`${server.name}, ${server.state.label}. Open details`} onClick={() => void api().app.openDashboard({ route: "servers", serverName: server.name }).catch(() => {})}>
+        <span className="popover__row-text">
+          <span className={server.enabled ? "popover__name" : "popover__name popover__name--off"}>{server.name}</span>
+          <StatusLabel tone={server.state.tone} pulse={server.state.kind === "checking"}>{toggle.error ? "Couldn't change" : server.state.label}</StatusLabel>
+        </span>
+        <ChevronRight size={14} aria-hidden />
+      </button>
       <Switch size="sm" checked={server.enabled} busy={toggle.pending} label={`${server.name} enabled`} onCheckedChange={(enabled) => void toggle.run(enabled)} />
     </li>
   );

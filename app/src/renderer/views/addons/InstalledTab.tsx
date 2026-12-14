@@ -63,7 +63,7 @@ export function InstalledTab({ onDiscover }: { onDiscover: () => void }) {
         <EmptyState
           icon={Puzzle}
           title="No plugins installed"
-          description="Plugins bundle MCP servers and standard Agent Skills into one install."
+          description="Install servers and skills from a plugin catalog or a local folder."
           actions={<Button variant="primary" onClick={onDiscover}>Browse plugins</Button>}
         />
       ) : (

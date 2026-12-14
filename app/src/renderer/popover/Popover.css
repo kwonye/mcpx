@@ -10,8 +10,8 @@
   align-items: center;
   justify-content: space-between;
   flex: none;
-  height: 48px;
-  padding: 0 var(--space-2) 0 var(--space-4);
+  height: 56px;
+  padding: 0 var(--space-2) 0 var(--space-3);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -69,12 +69,34 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 44px;
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
 }
 
 .popover__row:hover {
   background: var(--color-surface-hover);
+}
+
+.popover__details {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.popover__details svg {
+  flex: none;
+  color: var(--color-text-tertiary);
+  opacity: 0;
+}
+
+.popover__details:is(:hover, :focus-visible) svg {
+  opacity: 1;
 }
 
 .popover__row-text {

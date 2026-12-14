@@ -50,6 +50,8 @@ export function dashboardWindowOptions(
   const base: BrowserWindowConstructorOptions = {
     width: 1100,
     height: 700,
+    minWidth: 720,
+    minHeight: 480,
     show: false,
     backgroundColor: windowBackgroundColor(opts.dark),
     webPreferences: secureWebPreferences(opts.preloadPath)

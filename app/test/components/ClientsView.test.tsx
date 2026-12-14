@@ -40,6 +40,7 @@ describe("ClientsView", () => {
     expect(within(installed).getByText("Sync failed")).toBeInTheDocument();
     expect(within(installed).getByText("mcp.json is not valid JSON")).toBeInTheDocument();
     expect(within(installed).getByText("Needs Restart")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Not installed (1)"));
     expect(within(screen.getByRole("list", { name: "Apps not installed" })).getByText("Not installed")).toBeInTheDocument();
   });
 
@@ -340,6 +341,7 @@ describe("ClientsView", () => {
     api.status.get.mockResolvedValue(statusReport({ clients: { cursor: { status: "SYNCED" }, "claude-desktop": { status: "SKIPPED" } } }));
     renderWithProviders(<ClientsView />);
     expect(await screen.findByText("The background service isn't responding")).toBeInTheDocument();
+    expect(screen.queryByText("Kiro")).not.toBeInTheDocument();
     expect(within(await screen.findByRole("list", { name: "Installed apps" })).getByText("Cursor")).toBeInTheDocument();
   });
 

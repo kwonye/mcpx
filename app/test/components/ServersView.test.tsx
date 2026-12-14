@@ -53,6 +53,41 @@ describe("ServersView", () => {
     expect(within(list).getByText("3.4k tokens")).toBeInTheDocument();
   });
 
+  it("filters by state and target, preserves the search on return, and clears empty results", async () => {
+    renderServers();
+    const search = await screen.findByRole("searchbox", { name: "Search servers" });
+    fireEvent.click(await screen.findByRole("button", { name: "Needs attention 2" }));
+    expect(within(screen.getByRole("list", { name: "Servers" })).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.change(search, { target: { value: " UVX " } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.getByRole("heading", { name: "postgres" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back to servers" }));
+    const restored = screen.getByRole("searchbox");
+    expect(restored).toHaveValue(" UVX ");
+    fireEvent.change(restored, { target: { value: "slack" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(restored).toHaveFocus();
+    expect(restored).toHaveValue("");
+    expect(within(screen.getByRole("list", { name: "Servers" })).getAllByRole("listitem")).toHaveLength(4);
+    expect(api.status.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains a filtered row and its error when a switch fails", async () => {
+    api.servers.setEnabled.mockRejectedValue(new Error("Config is locked"));
+    renderServers();
+    fireEvent.click(await screen.findByRole("button", { name: "Off 1" }));
+    fireEvent.click(screen.getByRole("switch", { name: "slack enabled" }));
+    expect(await screen.findByText("Config is locked")).toBeVisible();
+    expect(screen.getByRole("switch", { name: "slack enabled" })).not.toBeChecked();
+  });
+
+  it("doesn't request context counts when all servers are off", async () => {
+    api.status.get.mockResolvedValue(statusReport({ servers: [server("slack", { enabled: false })] }));
+    renderServers();
+    await screen.findByRole("switch", { name: "slack enabled" });
+    expect(api.status.tokenCounts).not.toHaveBeenCalled();
+  });
+
   it("shows the shell content before slow context counts arrive", async () => {
     api.status.tokenCounts.mockReturnValue(new Promise(() => {}));
     renderServers();
@@ -87,15 +122,14 @@ describe("ServersView", () => {
   it("filters servers by name while keeping order and global totals", async () => {
     renderServers();
     const search = await screen.findByRole("searchbox", { name: "Search servers" });
-    await screen.findByText("3.4k tokens of context in total");
+    const summary = await screen.findByText("1 of 4 connected · 3.4k context tokens");
     fireEvent.change(search, { target: { value: "  S " } });
     const rows = within(screen.getByRole("list", { name: "Servers" })).getAllByRole("listitem").map((row) => row.textContent);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toContain("postgres");
     expect(rows[1]).toContain("slack");
-    expect(screen.getByText("4 servers")).toBeInTheDocument();
-    expect(screen.getByText("1 connected")).toBeInTheDocument();
-    expect(screen.getByText("3.4k tokens of context in total")).toBeInTheDocument();
+    expect(summary).toBeVisible();
+    expect(summary).toHaveTextContent("1 of 4 connected · 3.4k context tokens");
     expect(screen.getByText("2 matching servers")).toHaveAttribute("role", "status");
     expect(screen.queryByText("Add your first server")).not.toBeInTheDocument();
     expect(api.servers.setEnabled).not.toHaveBeenCalled();
@@ -181,7 +215,7 @@ describe("ServersView", () => {
     expect(screen.queryByText(diagnosticMarker, { exact: false })).not.toBeInTheDocument();
     expect(api.status.get).toHaveBeenCalledTimes(3);
     expect(api.status.syncAll).not.toHaveBeenCalled();
-    expect(api.status.tokenCounts).toHaveBeenCalledTimes(1);
+    expect(api.status.tokenCounts).toHaveBeenCalledTimes(populated ? 1 : 0);
     for (const action of [api.servers.add, api.servers.update, api.servers.remove, api.servers.setEnabled]) {
       expect(action).not.toHaveBeenCalled();
     }

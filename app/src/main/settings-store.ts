@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { app } from "electron";
 import {
   DEFAULT_DESKTOP_SETTINGS,
@@ -56,8 +57,7 @@ export function loadDesktopSettings(): DesktopSettings {
     const raw = fs.readFileSync(filePath, "utf8");
     const parsed = JSON.parse(raw);
     const normalized = normalizeSettings(parsed);
-    const serialized = `${JSON.stringify(normalized, null, 2)}\n`;
-    return raw === serialized ? normalized : saveDesktopSettings(normalized);
+    return isDeepStrictEqual(parsed, normalized) ? normalized : saveDesktopSettings(normalized);
   } catch {
     return saveDesktopSettings(DEFAULT_DESKTOP_SETTINGS);
   }
@@ -65,8 +65,6 @@ export function loadDesktopSettings(): DesktopSettings {
 
 export function updateDesktopSettings(patch: DesktopSettingsPatch): DesktopSettings {
   const current = loadDesktopSettings();
-  return saveDesktopSettings({
-    ...current,
-    ...patch
-  });
+  const next = normalizeSettings({ ...current, ...patch });
+  return isDeepStrictEqual(current, next) ? current : saveDesktopSettings(next);
 }

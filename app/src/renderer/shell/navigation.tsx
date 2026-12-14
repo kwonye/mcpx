@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { isDashboardIntent, isDashboardRoute, type DashboardRoute } from "../../shared/ipc-channels";
 import type { DesktopTab } from "../../shared/desktop-settings";
 import type { TelemetryTab } from "../../shared/ipc-contract";
+import { ConfirmDialog } from "../components/ui";
 import { api } from "../lib/api";
 
 export type Route = DashboardRoute;
@@ -16,6 +17,12 @@ interface ProjectSelection {
   pendingName?: string;
 }
 
+interface Destination {
+  serverName?: string;
+  projectPath?: string;
+  intent?: Intent | null;
+}
+
 interface NavigationState {
   route: Route;
   /** Selected server (Servers detail page), if any. */
@@ -24,7 +31,9 @@ interface NavigationState {
   projectSelection: ProjectSelection | null;
   focusInstalledAddons: boolean;
   intent: Intent | null;
-  go: (route: Route) => void;
+  go: (route: Route, destination?: Destination) => void;
+  setSkillDirty: (dirty: boolean) => void;
+  leaveSkill: (proceed: () => void) => void;
   openServer: (name: string | null) => void;
   openProject: (path: string | null, pendingName?: string) => void;
   confirmProject: (path: string) => void;
@@ -58,16 +67,29 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
   const [focusInstalledAddons, setFocusInstalledAddons] = useState(false);
   const [intent, setIntent] = useState<Intent | null>(null);
   const navigated = useRef(false);
+  const [skillDirty, setSkillDirty] = useState(false);
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
 
-  const go = useCallback((next: Route, selectedServer: string | null = null) => {
+  const leaveSkill = useCallback((proceed: () => void) => {
+    if (skillDirty) setPendingLeave(() => proceed);
+    else proceed();
+  }, [skillDirty]);
+
+  const go = useCallback((next: Route, destination: Destination = {}) => {
     navigated.current = true;
-    setRoute(next);
-    setServerName(selectedServer);
-    setFocusInstalledAddons(false);
-    const telemetryTab = TELEMETRY_TABS[next];
-    if (telemetryTab) void api().telemetry.captureTabViewed(telemetryTab).catch(() => {});
-    void api().settings.update({ activeTab: ROUTE_TO_TAB[next] }).catch(() => {});
-  }, []);
+    const navigate = () => {
+      setServerName(destination.serverName ?? null);
+      setFocusInstalledAddons(false);
+      if (destination.projectPath) setProjectSelection({ path: destination.projectPath });
+      setIntent(destination.intent ?? null);
+      setRoute(next);
+      const telemetryTab = TELEMETRY_TABS[next];
+      if (telemetryTab) void api().telemetry.captureTabViewed(telemetryTab).catch(() => {});
+      void api().settings.update({ activeTab: ROUTE_TO_TAB[next] }).catch(() => {});
+    };
+    if (route === "addons" && next !== route) leaveSkill(navigate);
+    else navigate();
+  }, [route, leaveSkill]);
 
   // Restore the last tab once.
   useEffect(() => {
@@ -85,8 +107,7 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
   useEffect(() => api().app.onNavigate((raw) => {
     const parsed = parseNavigation(raw);
     if (!parsed) return;
-    go(parsed.route, parsed.serverName);
-    if (parsed.intent) setIntent(parsed.intent);
+    go(parsed.route, parsed);
   }), [go]);
 
   const value = useMemo<NavigationState>(() => ({
@@ -96,9 +117,11 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
     focusInstalledAddons,
     intent,
     go,
+    setSkillDirty,
+    leaveSkill,
     openServer: (name) => {
       navigated.current = true;
-      if (route !== "servers") go("servers", name);
+      if (route !== "servers") go("servers", { serverName: name ?? undefined });
       else setServerName(name);
     },
     openProject: (path, pendingName) => setProjectSelection(path === null ? null : { path, pendingName }),
@@ -113,9 +136,27 @@ export function NavigationProvider({ children, initialRoute = "servers" }: { chi
     },
     request: (next) => setIntent(next),
     clearIntent: () => setIntent(null)
-  }), [route, serverName, projectSelection, focusInstalledAddons, intent, go]);
+  }), [route, serverName, projectSelection, focusInstalledAddons, intent, go, leaveSkill]);
 
-  return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>;
+  return (
+    <NavigationContext.Provider value={value}>
+      {children}
+      <ConfirmDialog
+        open={pendingLeave !== null}
+        title="Discard unsaved changes?"
+        message="Your edits to this skill haven't been saved."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onConfirm={() => {
+          setSkillDirty(false);
+          pendingLeave?.();
+          setPendingLeave(null);
+        }}
+        onCancel={() => setPendingLeave(null)}
+      />
+    </NavigationContext.Provider>
+  );
 }
 
 export function useNavigation(): NavigationState {

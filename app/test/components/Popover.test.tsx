@@ -54,6 +54,13 @@ describe("Popover", () => {
     expect(detailsButtons[1]).toHaveAccessibleDescription("notion Error");
   });
 
+  it("opens a server from a regular row without toggling it", async () => {
+    renderPopover();
+    fireEvent.click(await screen.findByRole("button", { name: /slack, Off/ }));
+    expect(api.app.openDashboard).toHaveBeenCalledWith({ route: "servers", serverName: "slack" });
+    expect(api.servers.setEnabled).not.toHaveBeenCalled();
+  });
+
   it("toggles servers and shows gateway state", async () => {
     renderPopover();
     expect(await screen.findByText("Running")).toBeInTheDocument();

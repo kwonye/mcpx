@@ -45,6 +45,8 @@
 .skills__editor-head h3 {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .skills__editor-actions {

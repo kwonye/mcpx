@@ -166,7 +166,7 @@ export function SkillsTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
       </div>
 
       {!editorId ? (
-        <EmptyState icon={NotebookPen} title="No skills yet" description="Write your own, or install skills from a GitHub repo." actions={<Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>New skill</Button>} />
+        <EmptyState icon={NotebookPen} title="No skills yet" description="Write your own or install a skill from a GitHub repository." />
       ) : (
         <div className="skills">
           <List label="Skills" className="skills__list">

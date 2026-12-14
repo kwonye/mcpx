@@ -195,3 +195,9 @@
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
 }
+
+.client-missing summary {
+  padding: var(--space-3) 0;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+}

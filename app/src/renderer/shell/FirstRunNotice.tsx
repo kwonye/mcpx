@@ -8,9 +8,7 @@ import { invalidate, useMutation, useQuery } from "../lib/query";
 export const TELEMETRY_KEY = "telemetry";
 
 export function useTelemetryStatus() {
-  const query = useQuery<TelemetryStatus>(TELEMETRY_KEY, () => api().telemetry.status());
-  useEffect(() => api().telemetry.onChanged(() => void invalidate(TELEMETRY_KEY)), []);
-  return query;
+  return useQuery<TelemetryStatus>(TELEMETRY_KEY, () => api().telemetry.status());
 }
 
 export function needsPrivacyChoice(status: TelemetryStatus | undefined): boolean {

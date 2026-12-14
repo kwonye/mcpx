@@ -16,6 +16,7 @@ import {
   switchSecretBackend,
   defaultAuthSecretName,
   controlRequest,
+  getManagementSnapshot,
   ensureControlService,
   subscribeControlEvents,
   addServer,
@@ -315,12 +316,10 @@ async function viaControlService<C extends InvokeChannel>(channel: C, args: IpcA
   return fn(...args);
 }
 
-/** Management commands always go to the service; only "snapshot" may run without starting it. */
+/** Management commands that can change state always go through the service. */
 async function management<T>(method: string, args: unknown[] = []): Promise<T> {
-  if (method !== "snapshot") {
-    await ensureControlService(getCliDaemonPath());
-    updateTrayForDaemonStatus(true);
-  }
+  await ensureControlService(getCliDaemonPath());
+  updateTrayForDaemonStatus(true);
   return controlRequest<T>(method, args);
 }
 
@@ -629,7 +628,16 @@ export function registerIpcHandlers(options: { controlService?: boolean } = {}):
   });
 
   // Local management service ----------------------------------------------
-  handle(IPC.MANAGEMENT_SNAPSHOT, () => management("snapshot"));
+  handle(IPC.MANAGEMENT_SNAPSHOT, async () => {
+    try {
+      return await controlRequest<IpcResult<typeof IPC.MANAGEMENT_SNAPSHOT>>("snapshot", []);
+    } catch (error) {
+      // Clients can inspect local configuration while the gateway is stopped or starting.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ECONNREFUSED" && code !== "ECONNRESET" && code !== "EPIPE") throw error;
+      return getManagementSnapshot();
+    }
+  });
   handle(IPC.ADOPTION_PLAN, (harnesses) => management("adoption.plan", [harnesses]));
   handle(IPC.ADOPTION_APPLY, (plan, itemIds) => management("adoption.apply", [plan, itemIds]));
   handle(IPC.OPERATION_ROLLBACK, (operationId) => management("operation.rollback", [operationId]));

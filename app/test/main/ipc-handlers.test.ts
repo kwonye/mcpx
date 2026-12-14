@@ -39,6 +39,7 @@ const core = {
   switchSecretBackend: vi.fn((backend: string) => ({ backend, changed: true, migrated: [], preserved: [] })),
   defaultAuthSecretName: vi.fn((server: string, target: { kind: string; key: string }) => `auth_${server}_${target.kind}_${target.key.toLowerCase()}`),
   controlRequest: vi.fn(async () => ({})),
+  getManagementSnapshot: vi.fn(async () => ({ revision: 7, harnesses: [] })),
   ensureControlService: vi.fn(async () => undefined),
   subscribeControlEvents: vi.fn(() => () => {}),
   addServer: vi.fn(),
@@ -413,6 +414,21 @@ describe("management service routing", () => {
     await invoke(IPC.SET_SECRET_BACKEND, "keychain");
     expect(core.controlRequest).toHaveBeenCalledWith("secrets.backend", ["keychain"]);
     core.controlRequest.mockReset();
+  });
+
+  it.each(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"])("reads Clients locally on %s without starting the gateway", async (code) => {
+    core.controlRequest.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { code }));
+    await load({ controlService: true });
+    await expect(invoke(IPC.MANAGEMENT_SNAPSHOT)).resolves.toEqual({ revision: 7, harnesses: [] });
+    expect(core.ensureControlService).not.toHaveBeenCalled();
+    expect(core.startDaemon).not.toHaveBeenCalled();
+  });
+
+  it("preserves errors from a reachable management service", async () => {
+    core.controlRequest.mockRejectedValueOnce(Object.assign(new Error("Access denied"), { code: "EACCES" }));
+    await load({ controlService: true });
+    await expect(invoke(IPC.MANAGEMENT_SNAPSHOT)).rejects.toThrow("Access denied");
+    expect(core.getManagementSnapshot).not.toHaveBeenCalled();
   });
 
   it("exposes management snapshot, adoption, rollback and harness modes", async () => {

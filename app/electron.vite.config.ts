@@ -66,7 +66,7 @@ export default defineConfig({
     define: { ...define, ...telemetryDefine },
     build: {
       sourcemap: productionSourcemap,
-      minify: desktopDebug ? false : undefined
+      minify: desktopDebug ? false : "esbuild"
     },
     resolve: {
       alias: {

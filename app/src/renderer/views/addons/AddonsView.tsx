@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import { Button, ConfirmDialog, Tabs } from "../../components/ui";
+import { Button, Tabs } from "../../components/ui";
+import { useNavigation } from "../../shell/navigation";
 import { PageBody, PageHeader } from "../../shell/PageHeader";
 import { usePlugins, useSkills, useMarketplaces } from "../../hooks/useAddons";
 import { InstalledTab } from "./InstalledTab";
@@ -14,8 +15,7 @@ type AddonTab = "installed" | "discover" | "skills" | "sources";
 
 export function AddonsView({ focusInstalled = false }: { focusInstalled?: boolean }) {
   const [tab, setTab] = useState<AddonTab>("installed");
-  const [pendingTab, setPendingTab] = useState<AddonTab | null>(null);
-  const [skillsDirty, setSkillsDirty] = useState(false);
+  const { setSkillDirty, leaveSkill } = useNavigation();
   const [sharing, setSharing] = useState(false);
   const plugins = usePlugins();
   const skills = useSkills();
@@ -23,18 +23,14 @@ export function AddonsView({ focusInstalled = false }: { focusInstalled?: boolea
 
   function selectTab(next: AddonTab) {
     if (next === tab) return;
-    if (tab === "skills" && skillsDirty) {
-      setPendingTab(next);
-      return;
-    }
-    setTab(next);
+    leaveSkill(() => setTab(next));
   }
 
   return (
     <>
       <PageHeader
         title="Add-ons"
-        description="Plugins and skills that extend every AI app mcpx manages."
+        description="Manage plugins, skills and their sources."
         actions={<Button icon={ArrowLeftRight} onClick={() => setSharing(true)}>Import / export environment</Button>}
       />
       <PageBody>
@@ -52,25 +48,11 @@ export function AddonsView({ focusInstalled = false }: { focusInstalled?: boolea
         >
           {tab === "installed" && <InstalledTab onDiscover={() => setTab("discover")} />}
           {tab === "discover" && <DiscoverTab onManageSources={() => setTab("sources")} />}
-          {tab === "skills" && <SkillsTab onDirtyChange={setSkillsDirty} />}
+          {tab === "skills" && <SkillsTab onDirtyChange={setSkillDirty} />}
           {tab === "sources" && <SourcesTab />}
         </Tabs>
       </PageBody>
       {sharing && <ShareDialog open onClose={() => setSharing(false)} />}
-      <ConfirmDialog
-        open={pendingTab !== null}
-        title="Discard unsaved changes?"
-        message="Your edits to this skill haven't been saved."
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        destructive
-        onConfirm={() => {
-          setSkillsDirty(false);
-          if (pendingTab) setTab(pendingTab);
-          setPendingTab(null);
-        }}
-        onCancel={() => setPendingTab(null)}
-      />
     </>
   );
 }

@@ -1,7 +1,9 @@
+import { useEffect, useRef } from "react";
 import { ToastProvider } from "./components/ui";
-import { platform } from "./lib/api";
+import { api, platform } from "./lib/api";
+import { publishQueryData } from "./lib/query";
 import { AppShell } from "./shell/AppShell";
-import { FirstRunNotice } from "./shell/FirstRunNotice";
+import { FirstRunNotice, TELEMETRY_KEY, useTelemetryStatus } from "./shell/FirstRunNotice";
 import { NavigationProvider, useNavigation } from "./shell/navigation";
 import { Popover } from "./popover/Popover";
 import { ServersView } from "./views/servers/ServersView";
@@ -12,8 +14,22 @@ import { ProjectsView } from "./views/projects/ProjectsView";
 import { SettingsView } from "./views/settings/SettingsView";
 import { useManagementEvents } from "./hooks/useManagement";
 
-function ManagementEvents() {
+function WindowEvents() {
   useManagementEvents();
+  const { data: status } = useTelemetryStatus();
+  const reporting = useRef<typeof import("./telemetry") | null>(null);
+  useEffect(() => api().telemetry.onChanged((next) => publishQueryData(TELEMETRY_KEY, next)), []);
+  useEffect(() => {
+    if (!status || (!status.errorsActive && !reporting.current)) return;
+    let cancelled = false;
+    // Load the diagnostics SDK only after consent, which can change during import.
+    void import("./telemetry").then((module) => {
+      if (cancelled) return;
+      reporting.current = module;
+      return module.updateRendererErrorReporting(status);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [status]);
   return null;
 }
 
@@ -26,7 +42,7 @@ export function App() {
   if (isPopoverWindow()) {
     return (
       <ToastProvider>
-        <ManagementEvents />
+        <WindowEvents />
         <Popover />
       </ToastProvider>
     );
@@ -34,7 +50,7 @@ export function App() {
   return (
     <ToastProvider>
       <NavigationProvider>
-        <ManagementEvents />
+        <WindowEvents />
         <Dashboard />
       </NavigationProvider>
     </ToastProvider>
@@ -42,7 +58,7 @@ export function App() {
 }
 
 export function Dashboard() {
-  const { route, focusInstalledAddons } = useNavigation();
+  const { route, intent, focusInstalledAddons } = useNavigation();
   return (
     <AppShell platform={platform()} banner={<FirstRunNotice />}>
       {route === "servers" && <ServersView />}
@@ -50,7 +66,7 @@ export function Dashboard() {
       {route === "addons" && <AddonsView focusInstalled={focusInstalledAddons} />}
       {route === "projects" && <ProjectsView />}
       {route === "settings" && <SettingsView />}
-      <SignInHost />
+      {intent?.type === "sign-in" && <SignInHost />}
     </AppShell>
   );
 }

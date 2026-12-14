@@ -35,11 +35,13 @@ test.describe("dashboard UI", () => {
       const platform = await window.evaluate(() => document.documentElement.dataset.platform);
       expect(platform).toBe(process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux");
       if (process.platform === "darwin") {
-        // The sidebar header clears the traffic lights (78px gutter).
-        const brand = await window.locator(".sidebar__brand").boundingBox();
-        expect(brand!.height).toBeGreaterThanOrEqual(44);
-        const paddingLeft = await window.locator(".sidebar__brand").evaluate((element) => Number.parseFloat(getComputedStyle(element).paddingLeft));
-        expect(paddingLeft).toBeGreaterThanOrEqual(70);
+        // The wordmark sits below the title-bar area reserved for the traffic lights.
+        const wordmark = await window.locator(".sidebar__brand .wordmark").boundingBox();
+        expect(wordmark!.y).toBeGreaterThanOrEqual(44);
+        await window.keyboard.press("Tab");
+        const servers = window.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Servers" });
+        await expect(servers).toBeFocused();
+        await expect(servers).toHaveCSS("outline-style", "solid");
       } else if (process.platform === "win32") {
         const titlebar = await window.locator(".titlebar").boundingBox();
         expect(titlebar!.height).toBe(40);

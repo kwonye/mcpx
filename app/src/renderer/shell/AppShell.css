@@ -156,7 +156,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-height: 30px;
 }
 
@@ -164,7 +164,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-1-5);
+  padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
@@ -197,6 +197,8 @@
 .page-header {
   flex: none;
   padding: 0 var(--space-8);
+  /* Match the scroll gutter in the page body. */
+  border-right: 10px solid transparent;
 }
 
 .page-header__inner {
@@ -251,6 +253,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 0 var(--space-8) var(--space-10);
 }
 
@@ -267,6 +270,8 @@
 /* ---- First-run notice ---- */
 .first-run {
   flex: none;
+  max-height: 48%;
+  overflow-y: auto;
   padding: var(--space-4) var(--space-8) 0;
 }
 
@@ -325,4 +330,87 @@
 .first-run__choices .ui-setting {
   padding-left: 0;
   padding-right: 0;
+}
+
+/* Keyboard navigation */
+.sidebar__link kbd {
+  font: var(--weight-medium) var(--text-xs) var(--font-ui);
+  color: var(--color-text-tertiary);
+  opacity: 0;
+}
+
+.sidebar__link:hover kbd,
+.sidebar__link:focus-visible kbd,
+.sidebar__search kbd {
+  opacity: 1;
+}
+
+.quick-open {
+  max-height: min(345px, 46vh);
+  overflow-y: auto;
+  margin: var(--space-3) -4px -4px;
+  padding: 4px;
+}
+
+.quick-open li {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  cursor: default;
+}
+
+.quick-open li:hover {
+  background: var(--color-surface-hover);
+}
+
+.quick-open li[aria-selected="true"] {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+}
+
+.quick-open svg {
+  flex: none;
+}
+
+.quick-open span,
+.quick-open small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-open small {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  max-width: 50%;
+}
+
+@media (max-width: 900px) {
+  .sidebar {
+    width: 196px;
+  }
+
+  .gateway-control__status {
+    padding: 0;
+    gap: var(--space-1);
+  }
+
+  .page-header,
+  .page-body,
+  .first-run {
+    padding-inline: var(--space-5);
+  }
+
+  .page-header__inner,
+  .page-header__actions,
+  .first-run__line {
+    flex-wrap: wrap;
+  }
+
+  .page-header__titles {
+    min-width: min(160px, 100%);
+  }
 }
