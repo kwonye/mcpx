@@ -259,7 +259,7 @@ describe("sync only writes installed clients", () => {
 
   it("supports JSONC comments and trailing commas in VS Code configs", () => {
     const { env, config, host } = setup("mcpx-clients-jsonc-ok-");
-    const vscodePath = path.join(env.root, "Library", "Application Support", "Code", "User", "mcp.json");
+    const vscodePath = path.join(fixtureAppData(env.root), "Code", "User", "mcp.json");
     fs.mkdirSync(path.dirname(vscodePath), { recursive: true });
     const original = "{\n  // comment\n  \"servers\": {},\n}\n";
     fs.writeFileSync(vscodePath, original);

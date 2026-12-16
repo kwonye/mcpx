@@ -436,7 +436,7 @@ describe("configuration drift preview (planSynchronization)", () => {
     saveConfig(config);
 
     // Sync sameOrigin + codex + claude-desktop cleanly first, then alter fields cleanly with matching/mismatched fingerprints
-    syncAllClients(config, new SecretsManager(), { targetClients: ["claude", "codex", "claude-desktop"], host: isolatedHost(env.root) });
+    const synced = syncAllClients(config, new SecretsManager(), { targetClients: ["claude", "codex", "claude-desktop"], host: isolatedHost(env.root) });
 
     // Edit Claude on-disk entries across all sensitive vectors
     const claudePath = path.join(env.root, ".claude.json");
@@ -504,7 +504,8 @@ describe("configuration drift preview (planSynchronization)", () => {
     fs.writeFileSync(codexPath, stringifyToml(codexDoc as never));
 
     // Edit Claude Desktop positional args & unrecognized env var while keeping fingerprint updated so it tests `update` detection
-    const desktopPath = path.join(env.root, "Library", "Application Support", "Claude", "claude_desktop_config.json");
+    const desktopPath = synced.results.find((result) => result.clientId === "claude-desktop")?.configPath;
+    if (!desktopPath) throw new Error("Missing synced Claude Desktop fixture");
     const desktopDoc = JSON.parse(fs.readFileSync(desktopPath, "utf8")) as {
       mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
     };
