@@ -6,6 +6,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "bun:test";
 import { defaultConfig, saveConfig } from "../src/core/config.js";
 import { stopDaemonAsync } from "../src/core/daemon.js";
@@ -43,7 +44,10 @@ import type { CommandRunner } from "../src/service/runner.js";
 import { resolveServiceProgram } from "../src/service/runtime.js";
 import { setupTempEnv } from "./helpers.js";
 
-const CLI_PATH = path.join(import.meta.dir, "..", "src", "cli.ts");
+const CLI_PATH = fileURLToPath(new URL(
+  process.versions.bun ? "../src/cli.ts" : "../dist/cli.js",
+  import.meta.url
+));
 
 describe("service definitions (pure)", () => {
   const macProgram: ServiceProgram = {
@@ -270,7 +274,7 @@ describe("service program resolution", () => {
       MCPX_DAEMON_LOG_FILE: "/Users/a/.local/state/mcpx/logs/daemon.log",
       MCPX_STATE_HOME: "/custom/state"
     });
-    expect(program.env.PATH?.split(":")[0]).toBe("/usr/bin");
+    expect(program.env.PATH?.split(path.delimiter)[0]).toBe("/usr/bin");
   });
 
   it("omits the Electron flag for node and PATH on Windows; rejects relative or missing paths", () => {
@@ -325,7 +329,7 @@ describe("service managers (injected runner)", () => {
   it("launchd: bootstrap into gui/<uid>, kickstart, bootout", () => {
     const fake = fakeRunner((_c, args) => (args[0] === "print" ? 113 : 0));
     const manager = createLaunchdManager(context("darwin", fake));
-    expect(manager.definitionPath).toEndWith(path.join("Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`));
+    expect(manager.definitionPath.endsWith(path.join("Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`))).toBe(true);
     expect(manager.install(program, { start: true }).ok).toBe(true);
     expect(fs.readFileSync(manager.definitionPath, "utf8")).toContain(`<string>${getServiceLogPath()}</string>`);
     expect(manager.isInstalled()).toBe(true);
@@ -358,7 +362,7 @@ describe("service managers (injected runner)", () => {
   it("systemd: daemon-reload, enable --now, start/stop, disable --now", () => {
     const fake = fakeRunner();
     const manager = createSystemdManager(context("linux", fake));
-    expect(manager.definitionPath).toEndWith(path.join(".config", "systemd", "user", "mcpx.service"));
+    expect(manager.definitionPath.endsWith(path.join(".config", "systemd", "user", "mcpx.service"))).toBe(true);
     expect(manager.install(program, { start: true }).ok).toBe(true);
     expect(fs.readFileSync(manager.definitionPath, "utf8")).toContain("ExecStart=\"/usr/bin/node\" \"/opt/mcpx/cli.js\" \"daemon\" \"run\"");
     manager.start();
@@ -407,7 +411,7 @@ describe("service managers (injected runner)", () => {
     const manager = createXdgAutostartManager(context("linux", fake));
     expect(manager.supervised).toBe(false);
     expect(manager.install(program, { start: true }).ok).toBe(true);
-    expect(manager.definitionPath).toEndWith(path.join(".config", "autostart", "mcpx-gateway.desktop"));
+    expect(manager.definitionPath.endsWith(path.join(".config", "autostart", "mcpx-gateway.desktop"))).toBe(true);
     expect(fs.readFileSync(manager.definitionPath, "utf8")).toContain("Exec=env MCPX_SUPERVISED=1 /usr/bin/node /opt/mcpx/cli.js daemon run");
     expect(manager.start().ok).toBe(false);
     expect(fake.calls).toEqual([]);
@@ -460,7 +464,20 @@ describe("service API with a fake supervisor running a real daemon", () => {
       for (const child of children) child.kill("SIGKILL");
     });
     const context: Partial<ServiceContext> = { platform, homeDir: env.root, env: {}, uid: 501, username: "tester", windowsUserId: "PC\\tester", runner };
-    return { config, calls, children, context, root: env.root };
+    // The fake supervisor runs the host's real child above. Its mocked POSIX
+    // registration still needs POSIX absolute filenames that exist on Windows.
+    // Root-relative paths on the checkout drive point at these inert fixtures.
+    let program: { cliPath: string; execPath?: string } = { cliPath: CLI_PATH };
+    if (process.platform === "win32" && platform !== "win32") {
+      const programDir = fs.mkdtempSync(path.join(process.cwd(), ".mcpx-service-program-"));
+      cleanups.push(() => fs.rmSync(programDir, { force: true, recursive: true }));
+      const root = path.parse(programDir).root;
+      const posixDir = `/${programDir.slice(root.length).split(path.sep).join("/")}`;
+      fs.writeFileSync(path.join(programDir, "node"), "");
+      fs.writeFileSync(path.join(programDir, "cli.js"), "");
+      program = { execPath: `${posixDir}/node`, cliPath: `${posixDir}/cli.js` };
+    }
+    return { config, calls, children, context, root: env.root, program };
   }
 
   const platforms: Array<{ platform: NodeJS.Platform; manager: string; launchOn: (command: string, args: string[]) => boolean }> = [
@@ -471,9 +488,9 @@ describe("service API with a fake supervisor running a real daemon", () => {
 
   for (const { platform, manager, launchOn } of platforms) {
     it(`${manager}: install starts the daemon, stop is verified, restart and uninstall work`, async () => {
-      const { config, calls, context } = await setup(platform, launchOn);
+      const { config, calls, context, program } = await setup(platform, launchOn);
 
-      const installed = await installService({ cliPath: CLI_PATH, context });
+      const installed = await installService({ ...program, context });
       expect(installed).toMatchObject({ ok: true, action: "install", manager, installed: true, restartOnCrash: true, running: true, port: config.gateway.port });
       expect(installed.definitionPath && fs.existsSync(installed.definitionPath)).toBe(true);
 
@@ -496,8 +513,8 @@ describe("service API with a fake supervisor running a real daemon", () => {
   }
 
   it("linux without systemd --user falls back to XDG autostart and says crash restart is unavailable", async () => {
-    const { context } = await setup("linux", () => false, (command, args) => (command === "systemctl" && args[1] === "show-environment" ? 1 : 0));
-    const result = await installService({ cliPath: CLI_PATH, context });
+    const { context, program } = await setup("linux", () => false, (command, args) => (command === "systemctl" && args[1] === "show-environment" ? 1 : 0));
+    const result = await installService({ ...program, context });
     expect(result).toMatchObject({ ok: true, manager: "xdg-autostart", restartOnCrash: false, running: false });
     expect(result.warnings.join(" ")).toContain("not restarted if it crashes");
     expect((await startService({ context })).ok).toBe(false);
@@ -519,7 +536,7 @@ describe("service API with a fake supervisor running a real daemon", () => {
     const stuck = spawn(process.execPath, ["-e", `
       process.on("SIGTERM", () => {});
       const net = require("net");
-      require("fs").mkdirSync(require("path").dirname(process.env.ENDPOINT), { recursive: true });
+      if (process.platform !== "win32") require("fs").mkdirSync(require("path").dirname(process.env.ENDPOINT), { recursive: true });
       const server = net.createServer((s) => s.on("data", (d) => {
         if (String(d).includes("ping")) s.end(JSON.stringify({ ok: true, pid: process.pid, ready: true, version: "x", instanceId: "stuck-instance", startedAt: new Date().toISOString(), port: 1 }) + "\\n");
       }));

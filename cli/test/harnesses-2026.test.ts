@@ -82,12 +82,12 @@ describe("2026 harnesses", () => {
     // Antigravity
     const antiDoc = JSON.parse(fs.readFileSync(path.join(env.root, ".gemini", "config", "mcp_config.json"), "utf8"));
     expect(antiDoc.mcpServers["linear (mcpx)"].url).toContain("upstream=linear");
-    expect(getAdapter("antigravity", host)?.skillDirectory?.()).toBe(path.join(env.root, ".gemini", "config", "skills"));
+    expect(path.normalize(getAdapter("antigravity", host)!.skillDirectory!()!)).toBe(path.join(env.root, ".gemini", "config", "skills"));
 
     // Gemini CLI uses httpUrl
     const geminiDoc = JSON.parse(fs.readFileSync(path.join(env.root, ".gemini", "settings.json"), "utf8"));
     expect(geminiDoc.mcpServers["linear (mcpx)"].httpUrl).toContain("upstream=linear");
-    expect(getAdapter("gemini", host)?.skillDirectory?.()).toBe(path.join(env.root, ".gemini", "skills"));
+    expect(path.normalize(getAdapter("gemini", host)!.skillDirectory!()!)).toBe(path.join(env.root, ".gemini", "skills"));
 
     // Windsurf uses serverUrl
     const windsurfDoc = JSON.parse(fs.readFileSync(path.join(env.root, ".codeium", "windsurf", "mcp_config.json"), "utf8"));
@@ -110,7 +110,7 @@ describe("2026 harnesses", () => {
     // Amp uses amp.mcpServers
     const ampDoc = JSON.parse(fs.readFileSync(path.join(env.root, ".config", "amp", "settings.json"), "utf8"));
     expect(ampDoc["amp.mcpServers"]["linear (mcpx)"].url).toContain("upstream=linear");
-    expect(getAdapter("amp", host)?.skillDirectory?.()).toBe(path.join(env.root, ".config", "agents", "skills"));
+    expect(path.normalize(getAdapter("amp", host)!.skillDirectory!()!)).toBe(path.join(env.root, ".config", "agents", "skills"));
 
     // Copilot includes tools: ["*"]
     const copilotDoc = JSON.parse(fs.readFileSync(path.join(env.root, ".copilot", "mcp-config.json"), "utf8"));
@@ -125,7 +125,7 @@ describe("2026 harnesses", () => {
     // Factory Droid
     const droidDoc = JSON.parse(fs.readFileSync(path.join(env.root, ".factory", "mcp.json"), "utf8"));
     expect(droidDoc.mcpServers["linear (mcpx)"].type).toBe("http");
-    expect(getAdapter("droid", host)?.skillDirectory?.()).toBe(path.join(env.root, ".factory", "skills"));
+    expect(path.normalize(getAdapter("droid", host)!.skillDirectory!()!)).toBe(path.join(env.root, ".factory", "skills"));
   });
 
   it("imports and cleans legacy OpenClaw root mcpServers entries during sync", () => {

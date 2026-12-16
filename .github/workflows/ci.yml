@@ -106,8 +106,8 @@ jobs:
           set -euo pipefail
           if [[ "$RUNNER_OS" == Windows ]]; then
             # Bun's HTTP server cannot bind Windows named pipes (oven-sh/bun#15350).
-            # Keep these two suites, but run them under the shipped CLI's Node runtime.
-            (cd cli && bun test --path-ignore-patterns='**/{control,daemon-lifecycle}.test.ts')
+            # Keep these suites, but run them under the shipped CLI's Node runtime.
+            (cd cli && bun test --path-ignore-patterns='**/{control,daemon-lifecycle,service}.test.ts')
             (cd app && node ./node_modules/vitest/vitest.mjs run --config vitest.cli-node.config.mts)
           else
             (cd cli && bun run test)

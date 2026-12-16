@@ -9,6 +9,6 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["test/control.test.ts", "test/daemon-lifecycle.test.ts"]
+    include: ["test/control.test.ts", "test/daemon-lifecycle.test.ts", "test/service.test.ts"]
   }
 });
