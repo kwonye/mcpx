@@ -56,7 +56,7 @@ describe("adapter syncSkills methods", () => {
       adapter.syncSkills!(skills);
 
       const skillsDir = path.join(env.root, ".config", "opencode", "skills");
-      expect(path.dirname(adapter.detectConfigPath()!)).toBe(path.dirname(skillsDir));
+      expect(path.normalize(path.dirname(adapter.detectConfigPath()!))).toBe(path.dirname(skillsDir));
       expect(fs.readFileSync(path.join(skillsDir, "skill-one", "SKILL.md"), "utf8")).toBe(skills[0].content);
       expect(fs.readFileSync(path.join(skillsDir, "skill-two", "SKILL.md"), "utf8")).toBe(skills[1].content);
     } finally {

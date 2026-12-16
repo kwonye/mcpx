@@ -179,7 +179,7 @@ describe("sync only writes installed clients", () => {
       expect(result.message).toContain("not installed");
       expect(result.configPath).toBeUndefined();
     }
-    const outside = listFiles(env.root).filter((file) => !/^(config|data|state)\//.test(file));
+    const outside = listFiles(env.root).filter((file) => !/^(config|data|state)$/.test(file.split(path.sep)[0]));
     expect(outside).toEqual([]);
     expect(fs.readdirSync(env.root).filter((name) => !["config", "data", "state"].includes(name))).toEqual([]);
   });
@@ -298,8 +298,15 @@ describe("sync only writes installed clients", () => {
     expect(summary.results.find((result) => result.clientId === "claude-desktop"))
       .toMatchObject({ status: "SYNCED", configPath: desktopPath });
     const bridge = JSON.parse(fs.readFileSync(desktopPath, "utf8")).mcpServers["vercel (mcpx)"];
-    // No `which mcpx` / npx fallback: the bridge runs the same CLI that wrote it.
-    expect(bridge.command).toBe(process.execPath);
+    // Windows development under Bun uses the built Node CLI when present;
+    // the installed bridge must still point at this checkout, not a global mcpx.
+    const distCli = path.resolve(import.meta.dir, "../dist/cli.js");
+    if (process.platform === "win32" && process.versions.bun && fs.existsSync(distCli)) {
+      expect(bridge.command).toBe("node");
+      expect(path.resolve(bridge.args[0])).toBe(distCli);
+    } else {
+      expect(bridge.command).toBe(process.execPath);
+    }
     expect(bridge.args.slice(-2)).toEqual(["proxy", "vercel"]);
     expect(bridge.env.MCPX_CLI_ENTRY).toBe(bridge.args[0]);
     expect(bridge.env.MCPX_PROXY_TOKEN).toMatch(/^[A-Za-z0-9_-]{20,}$/);

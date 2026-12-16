@@ -78,6 +78,12 @@ jobs:
           bun-version: 1.4.0
           no-cache: true
 
+      - name: Set up packaged CLI runtime on Windows
+        if: runner.os == 'Windows'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
       - name: Install CLI dependencies
         run: bun install --frozen-lockfile
         working-directory: cli
@@ -95,8 +101,17 @@ jobs:
         working-directory: cli
 
       - name: Test CLI
-        run: bun run test
-        working-directory: cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Bun's HTTP server cannot bind Windows named pipes (oven-sh/bun#15350).
+            # Keep these two suites, but run them under the shipped CLI's Node runtime.
+            (cd cli && bun test --path-ignore-patterns='**/{control,daemon-lifecycle}.test.ts')
+            (cd app && node ./node_modules/vitest/vitest.mjs run --config vitest.cli-node.config.mts)
+          else
+            (cd cli && bun run test)
+          fi
 
       - name: Test desktop
         run: bun run test

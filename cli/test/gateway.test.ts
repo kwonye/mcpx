@@ -980,6 +980,7 @@ describe("gateway passthrough", () => {
     const env = setupTempEnv("mcpx-gateway-tokens-");
     cleanups.push(env.restore);
 
+    const listRequests: string[] = [];
     const upstream = await startServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
@@ -992,14 +993,14 @@ describe("gateway passthrough", () => {
         return;
       }
 
-      if (payload.method === "tools/list") {
-        res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: payload.id, result: { tools: [{ name: "echo", description: "Echo", inputSchema: { type: "object" } }] } }));
-        return;
-      }
-
+      const lists: Record<string, unknown> = {
+        "tools/list": { tools: [{ name: "echo", description: "Echo", inputSchema: { type: "object" } }] },
+        "resources/list": { resources: [{ uri: "file:///brief.txt", name: "Brief" }] },
+        "prompts/list": { prompts: [{ name: "summarize" }] }
+      };
+      if (Object.hasOwn(lists, payload.method)) listRequests.push(payload.method);
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: payload.id, result: {} }));
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: payload.id, result: lists[payload.method] ?? {} }));
     });
     cleanups.push(() => closeServer(upstream.server));
 
@@ -1023,19 +1024,27 @@ describe("gateway passthrough", () => {
       throw new Error("Failed to resolve gateway address.");
     }
 
-    const response = await fetch(`http://127.0.0.1:${address.port}/internal/token-counts`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Authorization: "Bearer test-local-token"
-      }
-    });
-
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as { counts: Record<string, { tools: number; resources: number; prompts: number; total: number }> };
-    expect(payload.counts.vercel).toBeDefined();
-    expect(payload.counts.vercel.tools).toBeGreaterThan(0);
-    expect(payload.counts.vercel.total).toBe(payload.counts.vercel.tools);
+    async function counts() {
+      const response = await fetch(`http://127.0.0.1:${address.port}/internal/token-counts`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: "Bearer test-local-token"
+        }
+      });
+      expect(response.status).toBe(200);
+      const payload = (await response.json()) as { counts: Record<string, { tools: number; resources: number; prompts: number; total: number; error?: string }> };
+      return payload.counts.vercel;
+    }
+    const first = await counts();
+    expect(first).toBeDefined();
+    expect(first.error).toBeUndefined();
+    expect(first.tools).toBeGreaterThan(0);
+    expect(first.resources).toBeGreaterThan(0);
+    expect(first.prompts).toBeGreaterThan(0);
+    expect(first.total).toBe(first.tools + first.resources + first.prompts);
+    expect(await counts()).toEqual(first);
+    expect(listRequests.sort()).toEqual(["prompts/list", "resources/list", "tools/list"]);
   });
 
   it("populates errorCode on /internal/token-counts with the classified error, not just the message", async () => {

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "bun:test";
@@ -26,7 +27,10 @@ import type { CommandRunner } from "../src/service/runner.js";
 import { APP_VERSION } from "../src/version.js";
 import { setupTempEnv } from "./helpers.js";
 
-const CLI_PATH = path.join(import.meta.dir, "..", "src", "cli.ts");
+const CLI_PATH = fileURLToPath(new URL(
+  process.versions.bun ? "../src/cli.ts" : "../dist/cli.js",
+  import.meta.url
+));
 const TOKEN = "test-local-token";
 const TEST_TIMEOUT = 60_000;
 
