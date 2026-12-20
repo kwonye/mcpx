@@ -18,6 +18,11 @@ on:
       - '!docs/**'
       - '!.gitignore'
   workflow_dispatch:
+    inputs:
+      require_posthog:
+        description: Verify analytics are embedded before publishing
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -26,6 +31,11 @@ concurrency:
 permissions:
   contents: write
   id-token: write
+
+# Match the EU-region provider in PRIVACY.md.
+env:
+  MCPX_POSTHOG_HOST: https://eu.i.posthog.com
+  MCPX_POSTHOG_REQUIRED: ${{ inputs.require_posthog && '1' || '0' }}
 
 jobs:
   orchestrate:
@@ -106,8 +116,6 @@ jobs:
     if: needs.orchestrate.outputs.include_cli == 'true'
     runs-on: ubuntu-latest
     env:
-      MCPX_POSTHOG_PROJECT_TOKEN: ${{ vars.MCPX_POSTHOG_PROJECT_TOKEN }}
-      MCPX_POSTHOG_HOST: ${{ vars.MCPX_POSTHOG_HOST }}
       MCPX_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
       MCPX_SENTRY_RELEASE: mcpx@${{ needs.orchestrate.outputs.version }}
       SENTRY_ORG: ${{ vars.SENTRY_ORG }}
@@ -134,7 +142,13 @@ jobs:
         working-directory: cli
 
       - name: Build
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs dist
         working-directory: cli
 
       - name: Test
@@ -160,8 +174,9 @@ jobs:
         run: npm pack
         working-directory: cli
 
-      - name: Verify packed CLI version
+      - name: Verify packed CLI version and PostHog configuration
         env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
           RELEASE_VERSION: ${{ needs.orchestrate.outputs.version }}
           MCPX_TELEMETRY_DISABLED: '1'
           MCPX_NO_UPDATE: '1'
@@ -170,6 +185,7 @@ jobs:
           PACKAGE_DIR=$(mktemp -d)
           tar -xzf "kwonye-mcpx-${RELEASE_VERSION}.tgz" -C "$PACKAGE_DIR"
           test "$(node "$PACKAGE_DIR/package/dist/cli.js" --version)" = "$RELEASE_VERSION"
+          bun ../.github/scripts/verify-release-posthog.mjs "$PACKAGE_DIR/package/dist"
         working-directory: cli
 
       - name: Upload CLI artifacts
@@ -191,8 +207,6 @@ jobs:
     if: needs.orchestrate.outputs.include_desktop == 'true'
     runs-on: macos-15
     env:
-      MCPX_POSTHOG_PROJECT_TOKEN: ${{ vars.MCPX_POSTHOG_PROJECT_TOKEN }}
-      MCPX_POSTHOG_HOST: ${{ vars.MCPX_POSTHOG_HOST }}
       MCPX_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
       MCPX_SENTRY_RELEASE: mcpx@${{ needs.orchestrate.outputs.version }}
       SENTRY_ORG: ${{ vars.SENTRY_ORG }}
@@ -217,7 +231,13 @@ jobs:
         working-directory: cli
 
       - name: Build CLI for desktop daemon
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs dist
         working-directory: cli
 
       - name: Upload private bundled CLI source maps (macOS)
@@ -247,7 +267,13 @@ jobs:
         working-directory: app
 
       - name: Build desktop bundle
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs out/main
         working-directory: app
 
       - name: Upload private macOS source maps
@@ -305,6 +331,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      - name: Verify packaged macOS PostHog configuration
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        run: bun .github/scripts/verify-release-posthog.mjs app/dist/mac-universal/mcpx.app/Contents/Resources/app.asar app/dist/mac-universal/mcpx.app/Contents/Resources/cli/dist
+
       - name: Upload macOS desktop artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -321,8 +352,6 @@ jobs:
     if: needs.orchestrate.outputs.include_desktop == 'true'
     runs-on: ubuntu-latest
     env:
-      MCPX_POSTHOG_PROJECT_TOKEN: ${{ vars.MCPX_POSTHOG_PROJECT_TOKEN }}
-      MCPX_POSTHOG_HOST: ${{ vars.MCPX_POSTHOG_HOST }}
       MCPX_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
       MCPX_SENTRY_RELEASE: mcpx@${{ needs.orchestrate.outputs.version }}
       SENTRY_ORG: ${{ vars.SENTRY_ORG }}
@@ -347,7 +376,13 @@ jobs:
         working-directory: cli
 
       - name: Build CLI for desktop daemon
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs dist
         working-directory: cli
 
       - name: Upload private bundled CLI source maps (Linux)
@@ -377,7 +412,13 @@ jobs:
         working-directory: app
 
       - name: Build desktop bundle
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs out/main
         working-directory: app
 
       - name: Upload private Linux source maps
@@ -408,6 +449,11 @@ jobs:
         env:
           MCPX_INSTALLED_APP_PATH: ${{ github.workspace }}/app/dist/linux-unpacked/mcpx-desktop
 
+      - name: Verify packaged Linux PostHog configuration
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        run: bun .github/scripts/verify-release-posthog.mjs app/dist/linux-unpacked/resources/app.asar app/dist/linux-unpacked/resources/cli/dist
+
       - name: Upload Linux desktop artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -423,8 +469,6 @@ jobs:
     if: needs.orchestrate.outputs.include_desktop == 'true'
     runs-on: windows-latest
     env:
-      MCPX_POSTHOG_PROJECT_TOKEN: ${{ vars.MCPX_POSTHOG_PROJECT_TOKEN }}
-      MCPX_POSTHOG_HOST: ${{ vars.MCPX_POSTHOG_HOST }}
       MCPX_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
       MCPX_SENTRY_RELEASE: mcpx@${{ needs.orchestrate.outputs.version }}
       SENTRY_ORG: ${{ vars.SENTRY_ORG }}
@@ -449,7 +493,13 @@ jobs:
         working-directory: cli
 
       - name: Build CLI for desktop daemon
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs dist
         working-directory: cli
 
       - name: Upload private bundled CLI source maps (Windows)
@@ -479,7 +529,13 @@ jobs:
         working-directory: app
 
       - name: Build desktop bundle
-        run: bun run build
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          bun ../.github/scripts/verify-release-posthog.mjs
+          bun run build
+          bun ../.github/scripts/verify-release-posthog.mjs out/main
         working-directory: app
 
       - name: Upload private Windows source maps
@@ -497,6 +553,11 @@ jobs:
         working-directory: app
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify packaged Windows PostHog configuration
+        env:
+          MCPX_POSTHOG_PROJECT_TOKEN: ${{ secrets.MCPX_POSTHOG_PROJECT_TOKEN }}
+        run: bun .github/scripts/verify-release-posthog.mjs app/dist/win-unpacked/resources/app.asar app/dist/win-unpacked/resources/cli/dist
 
       - name: Upload Windows desktop artifacts
         uses: actions/upload-artifact@v6

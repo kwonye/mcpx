@@ -26,15 +26,22 @@ minutes. Do not add a Sentry user or the PostHog installation ID to reports.
 
 ## Release configuration
 
-GitHub Actions **Variables** (public build inputs) are:
+Set the GitHub Actions **secret** `MCPX_POSTHOG_PROJECT_TOKEN` to the EU
+project’s public Project API key (`phc_…`). This hides it from build logs,
+not from the public bundles that use it. Never set a personal or private API
+key. The release workflow pins the EU ingestion host and verifies the public
+key in the packed npm CLI, each desktop app, and each bundled desktop CLI.
+An unconfigured release can still ship without analytics. Enable
+`require_posthog` when manually dispatching an analytics rollout so a missing
+key blocks it. An invalid key blocks any release before compilation.
 
-- `MCPX_POSTHOG_PROJECT_TOKEN`
-- `MCPX_POSTHOG_HOST`
+Sentry’s public build inputs are GitHub Actions **Variables**:
+
 - `SENTRY_DSN`
 - `SENTRY_ORG`
 - `SENTRY_PROJECT`
 
-Store only `SENTRY_AUTH_TOKEN` as a GitHub Actions secret, scoped to the
+Store `SENTRY_AUTH_TOKEN` as a GitHub Actions secret, scoped to the
 `org:ci` organization permission. The token is used only by the post-build
 source-map upload job.
 
@@ -60,7 +67,8 @@ maps are never published as release assets.
 
 ## Release verification checklist
 
-- Build with the public PostHog host/token and Sentry DSN variables.
+- When rolling out analytics, dispatch with `require_posthog` enabled and
+  confirm the packed-artifact checks pass for npm, macOS, Linux and Windows.
 - Confirm a fresh install shows the disclosure before any network request.
 - Confirm PostHog receives only the documented personless event fields and no
   IP/GeoIP/person profile.
