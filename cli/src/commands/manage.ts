@@ -8,6 +8,7 @@ import path from "node:path";
 import { controlRequest, ensureControlService } from "../core/control.js";
 import { runManagementTui } from "../core/tui.js";
 import type { AdoptionPlan } from "../core/adoption.js";
+import type { HarnessInstallation } from "../core/harnesses.js";
 import type { CommandContext } from "./shared.js";
 
 export function registerManage(program: Command, { cliPath }: CommandContext): void {
@@ -15,8 +16,15 @@ export function registerManage(program: Command, { cliPath }: CommandContext): v
 
   program.command("harnesses").option("--json").description("Inspect harness installations and capabilities").action(async (options: { json?: boolean }) => {
     await ensureControlService(cliPath);
-    const snapshot = await controlRequest<any>("snapshot");
-    process.stdout.write(options.json ? JSON.stringify(snapshot.harnesses, null, 2) + "\n" : snapshot.harnesses.map((h: any) => `${h.label}  ${h.mode}  ${h.detected ? "detected" : "not detected"}  ${h.configPath ?? ""}`).join("\n") + "\n");
+    const { harnesses } = await controlRequest<{ harnesses: HarnessInstallation[] }>("snapshot");
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify(harnesses, null, 2)}\n`);
+      return;
+    }
+    for (const harness of harnesses) {
+      const configPath = harness.configPath ? `  ${harness.configPath}` : "";
+      process.stdout.write(`${harness.label} [${harness.id}]  ${harness.mode}  ${harness.detected ? "detected" : "not detected"}${configPath}\n`);
+    }
   });
 
   program.command("adopt")

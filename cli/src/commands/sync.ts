@@ -129,7 +129,7 @@ function formatHarnessSection(harness: HarnessSyncPlan): string[] {
 
 export function formatSyncPlan(
   plan: SyncPlan,
-  options?: { targets?: string[]; importIgnored?: boolean }
+  options?: { importIgnored?: boolean }
 ): string {
   const lines: string[] = [
     "Sync preview (dry run — no files will be modified)",
@@ -172,8 +172,9 @@ export function formatSyncPlan(
   }
 
   if (plan.summary.clientsWithChanges > 0 || plan.summary.clientsWithConflicts > 0) {
-    const applyCmd = options?.targets?.length ? `mcpx sync ${options.targets.join(" ")}` : "mcpx sync";
-    lines.push(`Run \`${applyCmd}\` to apply these changes.`);
+    // Reuse the user's quoting: project installation IDs may contain spaces or commas.
+    const omitImport = options?.importIgnored ? " and `--import`" : "";
+    lines.push(`Rerun the same sync without \`--dry-run\`${omitImport} to apply this preview.`);
   }
 
   return `${lines.join("\n")}\n`;
@@ -184,23 +185,31 @@ export function parseClientList(values: string[] | undefined): ClientId[] | unde
     return undefined;
   }
 
-  const normalized = values.flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
-  const unique = Array.from(new Set(normalized));
-  // Harness installation ids: every catalogued client plus `<client>@<project>` installations.
-  const validClients = listHarnesses(loadConfig()).map((installation) => installation.id);
+  // A full installation ID takes precedence over the legacy comma-list syntax:
+  // registered project paths can themselves contain commas or whitespace.
+  const validClients = new Set(listHarnesses(loadConfig()).map(({ id }) => id));
+  const normalized = values.flatMap((value) => {
+    if (validClients.has(value)) return [value];
+    const trimmed = value.trim();
+    return validClients.has(trimmed) ? [trimmed] : value.split(",").map((client) => client.trim());
+  });
+  const unique = [...new Set(normalized)];
   for (const client of unique) {
-    if (!validClients.includes(client)) {
-      throw new Error(`Unknown client: ${client}. Valid clients: ${validClients.join(", ")}`);
+    if (!client) {
+      throw new Error("Empty sync target. Specify a client ID or omit all targets to sync the detected and selected clients.");
+    }
+    if (!validClients.has(client)) {
+      throw new Error(`Unknown client: ${client}. Valid clients: ${[...validClients].join(", ")}`);
     }
   }
 
-  return unique as ClientId[];
+  return unique;
 }
 
 export function registerSync(program: Command, { cliPath }: CommandContext): void {
   program
     .command("sync [clients...]")
-    .option("--client <id>", "Limit sync to specific client(s), comma-separated or repeated", (value, prev: string[] = []) => [...prev, value], [])
+    .option("--client <id>", "Limit sync to client IDs (comma-separated or repeated; use a separate flag for IDs containing commas)", (value, prev: string[] = []) => [...prev, value], [])
     .option("--dry-run", "Preview synchronization without writing native configurations")
     .option("--import", "Also scan clients for unmanaged servers and adopt them into the mcpx catalog", false)
     .option("--json", "Output JSON")
@@ -213,7 +222,7 @@ export function registerSync(program: Command, { cliPath }: CommandContext): voi
         if (options.json) {
           process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
         } else {
-          process.stdout.write(formatSyncPlan(plan, { targets: targetClients, importIgnored: Boolean(options.import) }));
+          process.stdout.write(formatSyncPlan(plan, { importIgnored: Boolean(options.import) }));
         }
         return;
       }

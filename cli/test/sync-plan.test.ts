@@ -714,7 +714,7 @@ describe("configuration drift preview (planSynchronization)", () => {
     expect(textOut).toContain("+ create linear (mcpx)");
     expect(textOut).toContain("Summary: 1 client(s) — 1 create, 0 update, 0 remove, 0 conflict, 0 unchanged");
     expect(textOut).toContain("mcpx adopt --dry-run");
-    expect(textOut).toContain("Run `mcpx sync claude` to apply these changes.");
+    expect(textOut).toContain("Rerun the same sync without `--dry-run` and `--import` to apply this preview.");
 
     const jsonOut = await captureCli(["sync", "claude", "--dry-run", "--json"]);
     const parsed = JSON.parse(jsonOut) as ReturnType<typeof planSynchronization>;
